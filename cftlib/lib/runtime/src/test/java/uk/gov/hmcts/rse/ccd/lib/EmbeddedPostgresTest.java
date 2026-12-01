@@ -172,6 +172,30 @@ class EmbeddedPostgresTest {
     }
 
     @Test
+    void leavesAPidFileWithADeadPidToPostgres(@TempDir Path dir) throws Exception {
+        var port = freePort();
+        var data = dir.resolve("postgres");
+        var log = dir.resolve("logs/postgres.log");
+
+        var first = new EmbeddedPostgres(data, log, port, false, false);
+        first.start();
+        first.stop();
+
+        var gone = new ProcessBuilder("true").start();
+        gone.waitFor();
+        Files.writeString(data.resolve("postmaster.pid"),
+            gone.pid() + "\n" + data + "\n0\n" + port + "\n");
+
+        var second = new EmbeddedPostgres(data, log, port, false, false);
+        second.start();
+        try (var c = connect(port, "postgres")) {
+            assertThat(queryString(c, "select 'up'")).isEqualTo("up");
+        } finally {
+            second.stop();
+        }
+    }
+
+    @Test
     void cleanBootStopsThePreviousRunAndRecreatesTheData(@TempDir Path dir) throws Exception {
         var port = freePort();
         var data = dir.resolve("postgres");
