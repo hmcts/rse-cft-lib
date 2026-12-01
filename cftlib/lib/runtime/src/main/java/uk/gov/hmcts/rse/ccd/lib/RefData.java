@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -43,8 +44,8 @@ import uk.gov.hmcts.rse.ccd.lib.api.ListValue;
  * A row's {@code child_nodes} are rows too, as rd-commondata-api returns them with isChildRequired=Y.
  *
  * <p>A service's {@code CFTLibConfigurer} can give the same data with {@code CFTLib}, in Java or as saved responses.
- * A service's case flags from there replace any file of them, its lists are served alongside the files' and its venues
- * replace any in the file with the same ePIMMS id.
+ * What it gives replaces the files': a service's case flags replace its file, a list replaces the file's list of the
+ * same category for the same service, and a venue replaces the file's with the same court_venue_id.
  *
  * <p>Judges are the IDAM users a service names with {@code CFTLib.createJudicialUser}, so the judges people can sign in
  * as are the judges ExUI offers.
@@ -58,7 +59,7 @@ public class RefData {
     private static final List<String> LOV_OPTIONAL_FIELDS = List.of("external_reference_type", "external_reference");
     private static final Map<String, Person> PEOPLE = new LinkedHashMap<>();
     private static final Map<String, String> JUDGES = new LinkedHashMap<>();
-    // What services gave with CFTLib: lists by service id and category, flags by service id, venues by ePIMMS id.
+    // What services gave with CFTLib: lists by service id and category, flags by service id, venues by court_venue_id.
     private static final Map<String, ConfiguredList> LISTS = new LinkedHashMap<>();
     private static final Map<String, JsonNode> CASE_FLAGS = new LinkedHashMap<>();
     private static final Map<String, JsonNode> VENUES = new LinkedHashMap<>();
@@ -94,12 +95,12 @@ public class RefData {
         JUDGES.put(key, Objects.requireNonNull(personalCode, "personalCode"));
     }
 
-    public static synchronized void setListOfValues(String serviceId, String category, List<ListValue> values) {
+    public static synchronized void setCommonDataList(String serviceId, String category, List<ListValue> values) {
         LISTS.put(listKey(serviceId, category),
             new ConfiguredList(optionalServiceId(serviceId), category, lovRows(category, "", "", values)));
     }
 
-    public static void setListOfValues(String serviceId, String category, String json) {
+    public static void setCommonDataList(String serviceId, String category, String json) {
         var what = "The " + category + " list of values";
         var parsed = parse(json, what);
         var rows = parsed.isArray() ? parsed : parsed.path("list_of_values");
@@ -212,7 +213,7 @@ public class RefData {
     public List<JsonNode> courtVenues(Map<String, String> query) {
         var epimmsIds = list(query.get("epimms_id"));
         return venues()
-            .filter(venue -> epimmsIds.isEmpty() || epimmsIds.contains(venue.path("epimms_id").asText()))
+            .filter(venue -> epimmsIds.isEmpty() || epimmsIds.contains(venue.path("epimms_id").asText("")))
             .filter(matches(query, "court_type_id", "court_type_id"))
             .filter(matches(query, "region_id", "region_id"))
             .filter(matches(query, "cluster_id", "cluster_id"))
@@ -232,7 +233,7 @@ public class RefData {
         return venues()
             .filter(venue -> Stream.of("court_name", "site_name", "court_address", "postcode")
                 .anyMatch(field -> venue.path(field).asText("").toLowerCase(Locale.ROOT).contains(term)))
-            .filter(venue -> courtTypes.isEmpty() || courtTypes.contains(venue.path("court_type_id").asText()))
+            .filter(venue -> courtTypes.isEmpty() || courtTypes.contains(venue.path("court_type_id").asText("")))
             .filter(locationFilters(query, "is_hearing_location", "is_case_management_location", "location_type",
                 "is_temporary_location"))
             .toList();
@@ -274,7 +275,8 @@ public class RefData {
     private List<Row> lovTable() {
         var directory = root.resolve("lov");
         var rows = new ArrayList<Row>();
-        for (var list : configuredLists()) {
+        var configured = configuredLists();
+        for (var list : configured.values()) {
             flatten(list.rows(), list.category(), list.serviceId(), rows);
         }
         if (!Files.isDirectory(directory)) {
@@ -290,7 +292,8 @@ public class RefData {
                     var json = read(file);
                     var values = json == null ? null : json.isArray() ? json : json.path("list_of_values");
                     if (values != null) {
-                        flatten(values, category, service, rows);
+                        flatten(notConfigured(values, category, service, configured.keySet()), category, service,
+                            rows);
                     }
                 });
         } catch (IOException e) {
@@ -299,7 +302,25 @@ public class RefData {
         return rows;
     }
 
-    private static void flatten(JsonNode values, String category, String service, List<Row> rows) {
+    // A file's values, less those of a list a service gave with CFTLib for the same service and category.
+    private static List<JsonNode> notConfigured(JsonNode values, String category, String service,
+                                                Set<String> configured) {
+        var kept = new ArrayList<JsonNode>();
+        for (var value : values) {
+            var valueService = value.hasNonNull("service_id") ? value.get("service_id").asText() : service;
+            var valueCategory = value.hasNonNull("category_key") ? value.get("category_key").asText() : category;
+            if (!configured.contains(listKey(emptyToNull(valueService), valueCategory))) {
+                kept.add(value);
+            }
+        }
+        return kept;
+    }
+
+    private static String emptyToNull(String value) {
+        return value == null || value.isEmpty() ? null : value;
+    }
+
+    private static void flatten(Iterable<JsonNode> values, String category, String service, List<Row> rows) {
         for (var value : values) {
             if (!value.isObject()) {
                 continue;
@@ -406,14 +427,15 @@ public class RefData {
         }
     }
 
-    // The file's venues, then those services gave, a venue replacing any in the file with the same ePIMMS id.
+    // The file's venues, then those services gave, a venue replacing any in the file with the same court_venue_id. A
+    // site has a row for each of its court types, so rows that share an ePIMMS id are all kept.
     private Stream<JsonNode> venues() {
         var venues = new LinkedHashMap<String, JsonNode>();
         var file = read(root.resolve("court-venues.json"));
         if (file != null) {
             var unnamed = 0;
             for (var venue : file) {
-                var id = venue.path("epimms_id").asText("");
+                var id = venue.path("court_venue_id").asText("");
                 venues.put(id.isEmpty() ? "file-" + unnamed++ : id, venue);
             }
         }
@@ -423,14 +445,14 @@ public class RefData {
         return venues.values().stream();
     }
 
-    // Keyed by ePIMMS id, so a venue given again replaces the first. Venues without one are all kept.
+    // Keyed by court_venue_id, so a venue given again replaces the first. Venues without one are all kept.
     private static void addVenue(JsonNode venue) {
-        var id = venue.path("epimms_id").asText("");
+        var id = venue.path("court_venue_id").asText("");
         VENUES.put(id.isEmpty() ? "unnamed-" + VENUES.size() : id, venue);
     }
 
-    private static synchronized List<ConfiguredList> configuredLists() {
-        return List.copyOf(LISTS.values());
+    private static synchronized Map<String, ConfiguredList> configuredLists() {
+        return new LinkedHashMap<>(LISTS);
     }
 
     private static synchronized JsonNode configuredCaseFlags(String serviceId) {
@@ -497,7 +519,8 @@ public class RefData {
         return details;
     }
 
-    // As rd-location-ref-api returns an open court that is a hearing and case management location.
+    // As rd-location-ref-api returns an open court that is a hearing and case management location, with its ePIMMS id
+    // as its court_venue_id.
     private static ObjectNode venueJson(CourtVenue venue) {
         var json = MAPPER.createObjectNode();
         json.put("court_venue_id", venue.epimmsId());
@@ -505,11 +528,11 @@ public class RefData {
         json.put("site_name", venue.siteName());
         json.put("court_name", venue.siteName());
         json.put("venue_name", venue.siteName());
-        json.put("court_type_id", venue.courtTypeId());
-        json.put("region_id", venue.regionId());
-        json.put("region", venue.region());
-        json.put("court_address", venue.address());
-        json.put("postcode", venue.postcode());
+        json.put("court_type_id", Objects.requireNonNullElse(venue.courtTypeId(), ""));
+        json.put("region_id", Objects.requireNonNullElse(venue.regionId(), ""));
+        json.put("region", Objects.requireNonNullElse(venue.region(), ""));
+        json.put("court_address", Objects.requireNonNullElse(venue.address(), ""));
+        json.put("postcode", Objects.requireNonNullElse(venue.postcode(), ""));
         json.put("court_status", "Open");
         json.put("open_for_public", "Yes");
         json.put("location_type", "Court");
@@ -530,7 +553,7 @@ public class RefData {
     private static Predicate<JsonNode> matches(Map<String, String> query, String parameter, String field) {
         var wanted = query.get(parameter);
         return venue -> wanted == null || wanted.isBlank()
-            || list(wanted).stream().anyMatch(value -> value.equalsIgnoreCase(venue.path(field).asText()));
+            || list(wanted).stream().anyMatch(value -> value.equalsIgnoreCase(venue.path(field).asText("")));
     }
 
     private static Predicate<JsonNode> locationFilters(Map<String, String> query, String... parameters) {

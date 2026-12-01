@@ -715,11 +715,16 @@ Tests running in the cftlib JVM can use the Java API instead: `sendHmiListing`,
 `rejectNextHmiRequest` and `getHmiRequests` on `CFTLib`.
 
 A service that requests hearings declares itself with `addHearingsService` in a
-[`CFTLibBootConfigurer`](#configuring-cftlib-before-it-starts). ExUI's hearings tab then calls the
-service's hearings component (`SERVICES_HEARINGS_COMPONENT_API_<JURISDICTION>`) in this JVM, and
-the Service Bus emulator gets a subscription to HMC's `hmc-to-cft` topic that receives the
-service's hearing updates, filtered by its HMCTS service ids as in an environment. The
-subscription is named `hmc-to-<jurisdiction>-subscription` unless `withSubscription` names it.
+[`CFTLibBootConfigurer`](#configuring-cftlib-before-it-starts). Two things follow:
+
+- ExUI's hearings tab calls the service's hearings component in this JVM for cases in its
+  jurisdiction. cftlib adds the jurisdiction to `HEARINGS_JURISDICTIONS` and sets ExUI's
+  `services.hearings.<jurisdiction>.serviceApi`, through ExUI's variable where it has one (such as
+  `SERVICES_HEARINGS_COMPONENT_API_IAC` for IA) and through `NODE_CONFIG` otherwise.
+- The Service Bus emulator gets a subscription to HMC's `hmc-to-cft` topic that receives the
+  service's hearing updates, filtered by its HMCTS service ids as in an environment. It's named
+  `hmc-to-<jurisdiction>-subscription` unless `withSubscription` names it, and it wins over a
+  subscription of the same name in a `RSE_LIB_SERVICEBUS_CONFIG` file.
 
 #### Reference data
 
@@ -734,12 +739,12 @@ The service supplies the data with `CFTLib` in its `CFTLibConfigurer`:
 
 | Method | Answers |
 | --- | --- |
-| `setListOfValues(serviceId, category, ListValue...)` | `GET /refdata/commondata/lov/categories/{category}`. A null service id gives the list every service without its own gets |
+| `setCommonDataList(serviceId, category, ListValue...)` | `GET /refdata/commondata/lov/categories/{category}`. A null service id gives the list every service without its own gets |
 | `setCaseFlags(serviceId, CaseFlag...)` | `GET /refdata/commondata/caseflags/service-id={id}` |
 | `addCourtVenues(CourtVenue...)` | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode |
 
 ```java
-lib.setListOfValues("AAA7", "HearingType",
+lib.setCommonDataList("AAA7", "HearingType",
     ListValue.of("AAA7-TRI", "Trial", "Treial"),
     ListValue.of("AAA7-DIS", "Disposal Hearing"));
 lib.setCaseFlags("AAA7",
@@ -758,9 +763,10 @@ as it is. JSON that isn't a response of that kind fails the call.
 
 The data can also be files under `src/cftlib/refdata` (`RSE_LIB_REFDATA_DIR`), which are read on
 each request, so an edit applies without a restart. Each file is either the body the real API
-returns or the same rows as a JSON array. A service's case flags given with `CFTLib` replace its
-file; lists and venues are served alongside the files', a venue given with `CFTLib` replacing a
-file's with the same ePIMMS id.
+returns or the same rows as a JSON array. What's given with `CFTLib` replaces the files': a
+service's case flags replace its file, a list replaces the file's list of the same category for the
+same service, and a venue replaces the file's with the same `court_venue_id`. A venue given in Java
+takes its ePIMMS id as its `court_venue_id`.
 
 | File | Holds | Answers |
 | --- | --- | --- |

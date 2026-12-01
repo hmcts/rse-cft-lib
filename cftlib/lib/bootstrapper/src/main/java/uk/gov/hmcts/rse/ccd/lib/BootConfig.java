@@ -1,10 +1,7 @@
 package uk.gov.hmcts.rse.ccd.lib;
 
 import java.io.File;
-import java.net.URL;
 import java.net.URLClassLoader;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -49,17 +46,21 @@ public final class BootConfig implements CFTLibBoot {
     static BootConfig load(List<String> manifests, Set<String> features) {
         var config = new BootConfig();
         var ran = new LinkedHashSet<String>();
+        var thread = Thread.currentThread();
+        var contextLoader = thread.getContextClassLoader();
         for (var manifest : manifests.subList(1, manifests.size())) {
-            var urls = classpath(manifest);
-            if (!declaresConfigurer(urls)) {
-                continue;
-            }
-            var loader = new URLClassLoader(new File(manifest).getName() + "-boot", urls,
-                ClassLoader.getSystemClassLoader());
-            for (var configurer : ServiceLoader.load(CFTLibBootConfigurer.class, loader)) {
-                if (ran.add(configurer.getClass().getName())) {
-                    configurer.configure(config);
+            // Closed once its configurers have run, so it doesn't hold the application's jars open.
+            try (var loader = new URLClassLoader(new File(manifest).getName() + "-boot",
+                LibRunner.classpath(manifest), ClassLoader.getSystemClassLoader())) {
+                // So a configurer can read its application's resources as it would in Spring.
+                thread.setContextClassLoader(loader);
+                for (var configurer : ServiceLoader.load(CFTLibBootConfigurer.class, loader)) {
+                    if (ran.add(configurer.getClass().getName())) {
+                        configurer.configure(config);
+                    }
                 }
+            } finally {
+                thread.setContextClassLoader(contextLoader);
             }
         }
         if (!ran.isEmpty()) {
@@ -85,27 +86,19 @@ public final class BootConfig implements CFTLibBoot {
 
     @Override
     public synchronized void addHearingsService(HearingsService service) {
-        hearings.put(service.jurisdiction().toUpperCase(Locale.ROOT), service);
+        var jurisdiction = service.jurisdiction().toUpperCase(Locale.ROOT);
+        for (var other : hearings.values()) {
+            if (!other.jurisdiction().equalsIgnoreCase(jurisdiction) && other.subscription()
+                .equals(service.subscription())) {
+                throw new IllegalArgumentException("The hearings services for " + other.jurisdiction() + " and "
+                    + service.jurisdiction() + " both read from " + service.subscription()
+                    + ". Give one another subscription with withSubscription.");
+            }
+        }
+        hearings.put(jurisdiction, service);
     }
 
     public synchronized List<HearingsService> hearingsServices() {
         return List.copyOf(hearings.values());
-    }
-
-    @SneakyThrows
-    private static URL[] classpath(String manifest) {
-        // The first line is the main class.
-        return Files.readAllLines(Path.of(manifest)).stream().skip(1)
-            .filter(line -> !line.isBlank())
-            .map(LibRunner::toURL)
-            .toArray(URL[]::new);
-    }
-
-    @SneakyThrows
-    private static boolean declaresConfigurer(URL[] urls) {
-        // No parent, so the bootstrapper's own resources don't count.
-        try (var resources = new URLClassLoader(urls, null)) {
-            return resources.findResource(SERVICE_FILE) != null;
-        }
     }
 }

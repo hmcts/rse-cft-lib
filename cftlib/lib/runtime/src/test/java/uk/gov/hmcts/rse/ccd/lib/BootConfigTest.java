@@ -74,6 +74,41 @@ class BootConfigTest {
     }
 
     @Test
+    void refusesTwoHearingsServicesReadingOneSubscription() {
+        var config = new BootConfig();
+        config.addHearingsService(HearingsService.of("CIVIL", 4000, "AAA7").withSubscription("hearings"));
+
+        assertThatThrownBy(() -> config.addHearingsService(HearingsService.of("SSCS", 4001, "BBA3")
+            .withSubscription("hearings"))).hasMessageContaining("withSubscription");
+    }
+
+    @Test
+    void configurerReadsItsApplicationsResources(@TempDir Path dir) throws Exception {
+        var services = dir.resolve("services");
+        Files.createDirectories(services.resolve("META-INF/services"));
+        Files.writeString(services.resolve(BootConfig.SERVICE_FILE), ResourceBoot.class.getName() + "\n");
+        Files.writeString(services.resolve("jurisdiction.txt"), "SSCS");
+
+        var manifests = List.of(manifest(dir, "runtime", services), manifest(dir, "application", services));
+
+        var config = BootConfig.load(manifests, Set.of("hmc"));
+
+        assertThat(config.hearingsServices()).extracting(HearingsService::jurisdiction).containsExactly("SSCS");
+    }
+
+    /**
+     * A configurer that reads its application's resources, as one using Spring's or Guava's resource helpers does.
+     */
+    public static class ResourceBoot implements CFTLibBootConfigurer {
+        @Override
+        public void configure(CFTLibBoot boot) throws Exception {
+            try (var in = Thread.currentThread().getContextClassLoader().getResourceAsStream("jurisdiction.txt")) {
+                boot.addHearingsService(HearingsService.of(new String(in.readAllBytes()), 4000, "BBA3"));
+            }
+        }
+    }
+
+    @Test
     void namesASubscriptionAsAnEnvironmentDoes() {
         assertThat(HearingsService.of("CIVIL", 4000, "AAA7").subscription()).isEqualTo("hmc-to-civil-subscription");
         assertThat(HearingsService.of("CIVIL", 4000, "AAA7").withSubscription("mine").subscription())

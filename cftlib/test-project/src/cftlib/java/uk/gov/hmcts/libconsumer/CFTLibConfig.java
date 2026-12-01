@@ -26,7 +26,7 @@ public class CFTLibConfig implements CFTLibConfigurer {
         // RefDataTests: the judge the refData feature's stand-in for rd-judicial-api offers.
         lib.createJudicialUser("quick-login-judge@example.com", "9000001");
         // RefDataTests: reference data for NFD's service id, served alongside what's under src/cftlib/refdata.
-        lib.setListOfValues("ABA1", "HearingType",
+        lib.setCommonDataList("ABA1", "HearingType",
             ListValue.of("ABA1-FHR", "First Hearing", "Gwrandawiad Cyntaf"),
             ListValue.of("ABA1-DIR", "Directions", "Cyfarwyddiadau"));
         lib.setCaseFlags("ABA1",

@@ -29,7 +29,8 @@ import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
  * topic another declares.
  *
  * <p>Each hearings service a {@code CFTLibBootConfigurer} adds gets its subscription to HMC's hmc-to-cft topic, which
- * receives the updates for its HMCTS service ids.
+ * receives the updates for its HMCTS service ids. It is declared ahead of the build's files, so it wins over a file's
+ * subscription of the same name.
  */
 public class ServiceBusConfig {
     // The emulator supports a single namespace with this name.
@@ -54,12 +55,13 @@ public class ServiceBusConfig {
                 }
             }
         }
+        // Ahead of the build's files, so a file that declares the same subscription can't drop its filter.
+        if (features.contains("hmc")) {
+            namespaces.add(hearingsSubscriptions(BootConfig.get().hearingsServices()));
+        }
         // A build's entities only matter when the emulator runs, so a missing or invalid file only fails those boots.
         for (var path : enabled(env) ? sources(env) : List.<String>of()) {
             namespaces.add(JsonParser.parseString(Files.readString(Path.of(path), StandardCharsets.UTF_8)));
-        }
-        if (features.contains("hmc")) {
-            namespaces.add(hearingsSubscriptions(BootConfig.get().hearingsServices()));
         }
         Files.createDirectories(file.getParent());
         Files.writeString(file, new GsonBuilder().setPrettyPrinting().create().toJson(config(namespaces)),

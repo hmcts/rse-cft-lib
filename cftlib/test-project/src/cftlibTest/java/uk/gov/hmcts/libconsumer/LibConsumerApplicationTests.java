@@ -388,8 +388,12 @@ class LibConsumerApplicationTests extends CftlibTest {
         assertThat(env.contains(expected), is(true));
         // The refData feature points ExUI's reference data at the runtime, on the S2S port this project sets.
         assertThat(env.contains("SERVICES_PRD_COMMONDATA_API=http://host.docker.internal:7431"), is(true));
-        // CftlibBoot's hearings service: the hearings tab calls this application for NFD's hearings.
-        assertThat(env.contains("SERVICES_HEARINGS_COMPONENT_API_DIVORCE=http://host.docker.internal:4013"), is(true));
+        // CftlibBoot's hearings service: the hearings tab calls this application for NFD's hearings. ExUI has no
+        // variable of its own for DIVORCE, so this asks its config what it resolved.
+        var hearings = docker("exec", containerId, "node", "-e", "const c = require('config');"
+            + " console.log(c.get('services.hearings.hearingsJurisdictions').split(',').includes('DIVORCE'),"
+            + " c.get('services.hearings.divorce.serviceApi'))");
+        assertThat(hearings.trim(), is("true http://host.docker.internal:4013"));
     }
 
 

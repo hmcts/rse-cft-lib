@@ -4,7 +4,7 @@ import java.util.List;
 
 /**
  * A value in one of rd-commondata-api's lists of values, such as a hearing type, for
- * {@link CFTLib#setListOfValues(String, String, ListValue...)}. Its order in the list is its position there.
+ * {@link CFTLib#setCommonDataList(String, String, ListValue...)}. Its order in the list is its position there.
  *
  * @param key           the value's key, which services and HMC store
  * @param valueEn       the English text ExUI shows

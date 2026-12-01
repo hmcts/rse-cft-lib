@@ -1,10 +1,14 @@
 package uk.gov.hmcts.rse.ccd.lib;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+
+import com.google.gson.JsonObject;
+import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
 
 /**
  * The environment the two XUI apps run with, for both docker and host process mode.
@@ -15,6 +19,17 @@ import java.util.Properties;
  * interpolation source falls back to the default.
  */
 final class XuiEnvironment {
+    // ExUI's default HEARINGS_JURISDICTIONS, which a hearings service's jurisdiction is added to.
+    static final String HEARINGS_JURISDICTIONS = "SSCS,PRIVATELAW,CIVIL,IA";
+    // The variables ExUI reads a hearings component from, by the services.hearings key it sets.
+    private static final Map<String, String> HEARINGS_COMPONENT_VARIABLES = Map.of(
+        "sscs", "SERVICES_HEARINGS_COMPONENT_API_SSCS",
+        "privatelaw", "SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW",
+        "civil", "SERVICES_HEARINGS_COMPONENT_API_CIVIL",
+        "ia", "SERVICES_HEARINGS_COMPONENT_API_IAC",
+        "employment", "SERVICES_HEARINGS_COMPONENT_API_ET",
+        "pcs", "SERVICES_HEARINGS_COMPONENT_API_PCS");
+
 
     static final String XUI_ENV_PREFIX = "RSE_LIB_XUI_ENV_";
     // ExUI's URLs for rd-commondata-api, rd-location-ref-api and rd-judicial-api, which the refData feature serves.
@@ -144,15 +159,47 @@ final class XuiEnvironment {
             "http://am-judicial-booking-service-aat.service.core-compute-aat.internal"));
 
         if ("localAuth".equals(source.get("RSE_LIB_AUTH-MODE")) && Features.enabled(source, "hmc")) {
-            // Each hearings service's hearings component, in this JVM, which the hearings tab calls for a case in
-            // the service's jurisdiction.
-            for (var service : BootConfig.get().hearingsServices()) {
-                env.put("SERVICES_HEARINGS_COMPONENT_API_" + service.jurisdiction().toUpperCase(Locale.ROOT),
-                    jvm + ":" + service.port());
-            }
+            env.putAll(hearingsServices(BootConfig.get().hearingsServices(), jvm));
         }
         env.putAll(overrides(rawSource));
         return forNetwork(env, network);
+    }
+
+    /**
+     * Where the hearings tab finds each hearings service's hearings component, in this JVM, for a case in the service's
+     * jurisdiction. ExUI reads it from services.hearings.{jurisdiction in lower case}.serviceApi, for a jurisdiction
+     * listed in HEARINGS_JURISDICTIONS. Only some jurisdictions have a variable for it, and not always named after the
+     * jurisdiction, so the others are set with NODE_CONFIG, which ExUI's config library reads too.
+     */
+    static Map<String, String> hearingsServices(List<HearingsService> services, String jvm) {
+        var env = new LinkedHashMap<String, String>();
+        if (services.isEmpty()) {
+            return env;
+        }
+        var jurisdictions = new LinkedHashSet<>(List.of(HEARINGS_JURISDICTIONS.split(",")));
+        var config = new JsonObject();
+        for (var service : services) {
+            var jurisdiction = service.jurisdiction().toUpperCase(Locale.ROOT);
+            jurisdictions.add(jurisdiction);
+            var url = jvm + ":" + service.port();
+            var variable = HEARINGS_COMPONENT_VARIABLES.get(jurisdiction.toLowerCase(Locale.ROOT));
+            if (variable != null) {
+                env.put(variable, url);
+            } else {
+                var serviceApi = new JsonObject();
+                serviceApi.addProperty("serviceApi", url);
+                config.add(jurisdiction.toLowerCase(Locale.ROOT), serviceApi);
+            }
+        }
+        env.put("HEARINGS_JURISDICTIONS", String.join(",", jurisdictions));
+        if (!config.isEmpty()) {
+            var hearings = new JsonObject();
+            hearings.add("hearings", config);
+            var root = new JsonObject();
+            root.add("services", hearings);
+            env.put("NODE_CONFIG", root.toString());
+        }
+        return env;
     }
 
     /**

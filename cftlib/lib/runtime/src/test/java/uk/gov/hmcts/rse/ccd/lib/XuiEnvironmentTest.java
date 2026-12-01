@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -351,12 +352,30 @@ class XuiEnvironmentTest {
         var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc");
         try {
             assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.DOCKER, 3000))
-                .containsEntry("SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://host.docker.internal:4000");
+                .containsEntry("SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://host.docker.internal:4000")
+                .containsEntry("HEARINGS_JURISDICTIONS", "SSCS,PRIVATELAW,CIVIL,IA");
             assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
                 .containsEntry("SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://localhost:4000");
         } finally {
             BootConfig.set(new BootConfig());
         }
+    }
+
+    @Test
+    void namesAHearingsComponentAsExUiReadsIt() {
+        var env = XuiEnvironment.hearingsServices(List.of(
+            HearingsService.of("IA", 4001, "BFA1"),
+            HearingsService.of("EMPLOYMENT", 4002, "BHA1"),
+            HearingsService.of("DIVORCE", 4003, "ABA1"),
+            HearingsService.of("ST_CIC", 4004, "BBA2")), "http://localhost");
+
+        assertThat(env)
+            .containsEntry("SERVICES_HEARINGS_COMPONENT_API_IAC", "http://localhost:4001")
+            .containsEntry("SERVICES_HEARINGS_COMPONENT_API_ET", "http://localhost:4002")
+            .containsEntry("HEARINGS_JURISDICTIONS", "SSCS,PRIVATELAW,CIVIL,IA,EMPLOYMENT,DIVORCE,ST_CIC")
+            .containsEntry("NODE_CONFIG", "{\"services\":{\"hearings\":{\"divorce\":{\"serviceApi\":"
+                + "\"http://localhost:4003\"},\"st_cic\":{\"serviceApi\":\"http://localhost:4004\"}}}}");
+        assertThat(XuiEnvironment.hearingsServices(List.of(), "http://localhost")).isEmpty();
     }
 
     @Test

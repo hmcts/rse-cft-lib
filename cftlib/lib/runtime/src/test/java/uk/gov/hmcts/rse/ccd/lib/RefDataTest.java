@@ -191,11 +191,11 @@ class RefDataTest {
 
     @Test
     void servesTheListsAServiceGaveInTheirOrder() {
-        RefData.setListOfValues("AAA7", "caseType", List.of(
+        RefData.setCommonDataList("AAA7", "caseType", List.of(
             ListValue.of("AAA7-SMALL", "Small Claims", "Hawliadau Bychain")
                 .withChildren("caseSubType", ListValue.of("AAA7-SMALL-SUB", "Small Claims")),
             ListValue.of("AAA7-FAST", "Fast Track")));
-        RefData.setListOfValues(null, "HearingChannel", "{\"list_of_values\": [{\"key\": \"INTER\", \"value_en\": "
+        RefData.setCommonDataList(null, "HearingChannel", "{\"list_of_values\": [{\"key\": \"INTER\", \"value_en\": "
             + "\"In Person\", \"lov_order\": 1}]}");
 
         var caseTypes = refData.listOfValues("caseType", "AAA7", null, null, null, "Y");
@@ -242,16 +242,17 @@ class RefDataTest {
     void servesAServicesVenuesInPlaceOfTheFilesWithTheSameId() throws IOException {
         write("court-venues.json", """
             [
-              {"epimms_id": "20262", "site_name": "From the file"},
-              {"epimms_id": "827534", "site_name": "Aberystwyth", "court_type_id": "10"}
+              {"court_venue_id": "20262", "epimms_id": "20262", "site_name": "From the file"},
+              {"court_venue_id": "10001", "epimms_id": "827534", "site_name": "Aberystwyth", "court_type_id": "10"},
+              {"court_venue_id": "10002", "epimms_id": "827534", "site_name": "Aberystwyth", "court_type_id": "18"}
             ]
             """);
-        RefData.addCourtVenues("[{\"epimms_id\": \"111\", \"site_name\": \"Saved\"}]");
+        RefData.addCourtVenues("[{\"court_venue_id\": \"111\", \"epimms_id\": \"111\", \"site_name\": \"Saved\"}]");
         RefData.addCourtVenues(List.of(CourtVenue.of("20262", "Central London", "10").inRegion("1", "London")
             .at("Thomas More Building", "WC2A 2LL")));
 
         assertThat(refData.courtVenues(Map.of())).extracting(venue -> venue.get("site_name").asText())
-            .containsExactly("Central London", "Aberystwyth", "Saved");
+            .containsExactly("Central London", "Aberystwyth", "Aberystwyth", "Saved");
         var london = refData.searchCourtVenues(Map.of("search-string", "wc2a")).get(0);
         assertThat(london.get("court_name").asText()).isEqualTo("Central London");
         assertThat(london.get("region").asText()).isEqualTo("London");
@@ -259,11 +260,37 @@ class RefDataTest {
     }
 
     @Test
+    void givesAVenuesUnsetFieldsAsEmptyText() {
+        RefData.addCourtVenues(List.of(CourtVenue.of("20262", "Central London", "10")));
+
+        var venue = refData.courtVenues(Map.of()).get(0);
+        assertThat(venue.get("region_id").isTextual()).isTrue();
+        assertThat(venue.get("postcode").asText()).isEmpty();
+        assertThat(refData.courtVenues(Map.of("region_id", "null"))).isEmpty();
+    }
+
+    @Test
+    void servesAServicesListInPlaceOfTheFilesList() throws IOException {
+        write("lov/AAA7/HearingType.json", """
+            [{"key": "FROM-FILE", "value_en": "From the file"}]
+            """);
+        write("lov/HearingType.json", """
+            [{"key": "OTHER", "value_en": "Another service's", "service_id": "AAA6"}]
+            """);
+        RefData.setCommonDataList("AAA7", "HearingType", List.of(ListValue.of("AAA7-TRI", "Trial")));
+
+        assertThat(refData.listOfValues("HearingType", "AAA7", null, null, null, null))
+            .extracting(value -> value.get("key").asText()).containsExactly("AAA7-TRI");
+        assertThat(refData.listOfValues("HearingType", "AAA6", null, null, null, null))
+            .extracting(value -> value.get("key").asText()).containsExactly("OTHER");
+    }
+
+    @Test
     void refusesASavedResponseThatIsNotJson() {
         assertThatThrownBy(() -> RefData.setCaseFlags("AAA7", "not json")).hasMessageContaining("AAA7's case flags");
         assertThatThrownBy(() -> RefData.addCourtVenues("{\"epimms_id\": \"1\"}"))
             .hasMessageContaining("JSON array");
-        assertThatThrownBy(() -> RefData.setListOfValues("AAA7", "HearingType", "{}"))
+        assertThatThrownBy(() -> RefData.setCommonDataList("AAA7", "HearingType", "{}"))
             .hasMessageContaining("list_of_values");
     }
 

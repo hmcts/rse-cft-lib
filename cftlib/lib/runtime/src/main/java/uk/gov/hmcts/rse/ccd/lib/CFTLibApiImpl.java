@@ -85,13 +85,13 @@ public class CFTLibApiImpl implements CFTLib {
     }
 
     @Override
-    public void setListOfValues(String serviceId, String category, ListValue... values) {
-        RefData.setListOfValues(serviceId, category, List.of(values));
+    public void setCommonDataList(String serviceId, String category, ListValue... values) {
+        RefData.setCommonDataList(serviceId, category, List.of(values));
     }
 
     @Override
-    public void setListOfValues(String serviceId, String category, String json) {
-        RefData.setListOfValues(serviceId, category, json);
+    public void setCommonDataList(String serviceId, String category, String json) {
+        RefData.setCommonDataList(serviceId, category, json);
     }
 
     @Override
