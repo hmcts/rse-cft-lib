@@ -91,9 +91,10 @@ public class EmbeddedPostgres implements ManagedDependency {
 
     @Override
     public void start() throws IOException {
-        // Nothing is signalled or deleted until something is known to be serving the port: a
-        // pid file outlives its server, and a boot that cannot have the port is going to fail
-        // without taking the databases of previous boots with it.
+        // No process is signalled and no data is deleted until something is known to be serving
+        // the port: a pid file outlives its server, and a boot that cannot have the port is going
+        // to fail without taking the databases of previous boots with it. The one file that can go
+        // before then is a pid file naming a live process that is not our server.
         if (Ports.isListening(CftlibConfig.dbHost(), port)) {
             // Only a server from one of our own previous boots. Anything else on the port is most
             // often a leftover cftlib container, which would quietly put docker back in the mix.
@@ -115,6 +116,8 @@ public class EmbeddedPostgres implements ManagedDependency {
 
         if (cleanBoot) {
             deleteDataDirectory();
+        } else {
+            removeStalePidFile();
         }
 
         Files.createDirectories(logFile.getParent());
@@ -220,6 +223,29 @@ public class EmbeddedPostgres implements ManagedDependency {
         return true;
     }
 
+    /**
+     * Deletes a postmaster.pid whose pid is alive but is known not to be our server. Postgres refuses
+     * to start while the pid it records is alive, and a container restarted on a kept data directory
+     * numbers its processes from one again, so that pid can belong to anything. A dead pid is left for
+     * postgres itself, which goes on to check that no orphaned backend still holds the shared memory,
+     * and so is a process that cannot be identified, as it may be our own server.
+     */
+    private void removeStalePidFile() throws IOException {
+        var process = postmasterPid(false)
+            .flatMap(ProcessHandle::of)
+            .filter(ProcessHandle::isAlive);
+        if (process.isEmpty() || process.get().info().command().isEmpty() || isOurPostgres(process.get())) {
+            return;
+        }
+        System.out.println("**** Cftlib is removing a postmaster.pid from " + dataDirectory
+            + ": the pid it records (" + process.get().pid() + ") now belongs to another process");
+        try {
+            Files.deleteIfExists(dataDirectory.resolve("postmaster.pid"));
+        } catch (IOException e) {
+            throw new IOException(failureMessage(e), e);
+        }
+    }
+
     private boolean ownPostgresIsRunning() {
         return postmasterPid()
             .flatMap(ProcessHandle::of)
@@ -256,6 +282,10 @@ public class EmbeddedPostgres implements ManagedDependency {
     }
 
     private Optional<Long> postmasterPid() {
+        return postmasterPid(true);
+    }
+
+    private Optional<Long> postmasterPid(boolean forThisPort) {
         var pidFile = dataDirectory.resolve("postmaster.pid");
         if (!Files.isReadable(pidFile)) {
             return Optional.empty();
@@ -263,7 +293,8 @@ public class EmbeddedPostgres implements ManagedDependency {
         try {
             // postmaster.pid carries the pid on its first line and the port it serves on its fourth.
             var lines = Files.readAllLines(pidFile);
-            if (lines.size() < 4 || !lines.get(3).trim().equals(String.valueOf(port))) {
+            if (lines.isEmpty()
+                || forThisPort && (lines.size() < 4 || !lines.get(3).trim().equals(String.valueOf(port)))) {
                 return Optional.empty();
             }
             return Optional.of(Long.parseLong(lines.get(0).trim()));

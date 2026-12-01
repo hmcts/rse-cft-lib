@@ -136,6 +136,66 @@ class EmbeddedPostgresTest {
     }
 
     @Test
+    void startsOverAPidFileWhosePidNowBelongsToSomethingElse(@TempDir Path dir) throws Exception {
+        var port = freePort();
+        var data = dir.resolve("postgres");
+        var log = dir.resolve("logs/postgres.log");
+
+        var first = new EmbeddedPostgres(data, log, port, false, false);
+        first.start();
+        try (var c = connect(port, "postgres")) {
+            exec(c, "create database datastore");
+        } finally {
+            first.stop();
+        }
+
+        // What a container restarted on a kept data directory finds: the server is gone, and the
+        // pid it recorded is alive but belongs to an unrelated process. Not this JVM's own pid,
+        // which postgres would itself ignore as one of its ancestors.
+        var unrelated = new ProcessBuilder("sleep", "300").start();
+        try {
+            Files.writeString(data.resolve("postmaster.pid"),
+                unrelated.pid() + "\n" + data + "\n0\n" + port + "\n");
+
+            var second = new EmbeddedPostgres(data, log, port, false, false);
+            second.start();
+            try (var c = connect(port, "postgres")) {
+                assertThat(queryString(c, "select count(*)::text from pg_database where datname = 'datastore'"))
+                    .isEqualTo("1");
+            } finally {
+                second.stop();
+            }
+            assertThat(unrelated.isAlive()).isTrue();
+        } finally {
+            unrelated.destroyForcibly();
+        }
+    }
+
+    @Test
+    void leavesAPidFileWithADeadPidToPostgres(@TempDir Path dir) throws Exception {
+        var port = freePort();
+        var data = dir.resolve("postgres");
+        var log = dir.resolve("logs/postgres.log");
+
+        var first = new EmbeddedPostgres(data, log, port, false, false);
+        first.start();
+        first.stop();
+
+        var gone = new ProcessBuilder("true").start();
+        gone.waitFor();
+        Files.writeString(data.resolve("postmaster.pid"),
+            gone.pid() + "\n" + data + "\n0\n" + port + "\n");
+
+        var second = new EmbeddedPostgres(data, log, port, false, false);
+        second.start();
+        try (var c = connect(port, "postgres")) {
+            assertThat(queryString(c, "select 'up'")).isEqualTo("up");
+        } finally {
+            second.stop();
+        }
+    }
+
+    @Test
     void cleanBootStopsThePreviousRunAndRecreatesTheData(@TempDir Path dir) throws Exception {
         var port = freePort();
         var data = dir.resolve("postgres");
