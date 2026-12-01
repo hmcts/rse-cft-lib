@@ -115,6 +115,8 @@ public class EmbeddedPostgres implements ManagedDependency {
 
         if (cleanBoot) {
             deleteDataDirectory();
+        } else {
+            removeStalePidFile();
         }
 
         Files.createDirectories(logFile.getParent());
@@ -218,6 +220,38 @@ public class EmbeddedPostgres implements ManagedDependency {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Deletes a postmaster.pid that no running server of ours wrote. Postgres refuses to start while
+     * the pid it records is alive, and once the process that wrote it is gone that pid can belong to
+     * anything: a container restarted on a kept data directory numbers its processes from one again.
+     */
+    private void removeStalePidFile() throws IOException {
+        var pidFile = dataDirectory.resolve("postmaster.pid");
+        if (!Files.exists(pidFile)) {
+            return;
+        }
+        var running = recordedPid()
+            .flatMap(ProcessHandle::of)
+            .filter(ProcessHandle::isAlive)
+            .filter(this::isOurPostgres)
+            .isPresent();
+        if (running) {
+            return;
+        }
+        System.out.println("**** Cftlib is removing a stale postmaster.pid from " + dataDirectory);
+        Files.delete(pidFile);
+    }
+
+    /** The pid on the first line of postmaster.pid, whichever port the file records. */
+    private Optional<Long> recordedPid() {
+        try {
+            var lines = Files.readAllLines(dataDirectory.resolve("postmaster.pid"));
+            return lines.isEmpty() ? Optional.empty() : Optional.of(Long.parseLong(lines.get(0).trim()));
+        } catch (IOException | NumberFormatException e) {
+            return Optional.empty();
+        }
     }
 
     private boolean ownPostgresIsRunning() {
