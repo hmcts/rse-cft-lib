@@ -27,20 +27,17 @@ class RefDataTest {
     Path root;
     private RefData refData;
 
-    private BootConfig boot;
-
     @BeforeEach
     void setUp() {
         refData = new RefData(root);
         RefData.clearJudges();
-        boot = new BootConfig();
-        BootConfig.set(boot);
+        RefData.clearConfigured();
     }
 
     @AfterEach
     void tearDown() {
         RefData.clearJudges();
-        BootConfig.set(new BootConfig());
+        RefData.clearConfigured();
     }
 
     @Test
@@ -193,12 +190,12 @@ class RefDataTest {
     }
 
     @Test
-    void servesTheListsABootConfigurerGaveInTheirOrder() {
-        boot.setListOfValues("AAA7", "caseType",
+    void servesTheListsAServiceGaveInTheirOrder() {
+        RefData.setListOfValues("AAA7", "caseType", List.of(
             ListValue.of("AAA7-SMALL", "Small Claims", "Hawliadau Bychain")
                 .withChildren("caseSubType", ListValue.of("AAA7-SMALL-SUB", "Small Claims")),
-            ListValue.of("AAA7-FAST", "Fast Track"));
-        boot.setListOfValues(null, "HearingChannel", "{\"list_of_values\": [{\"key\": \"INTER\", \"value_en\": "
+            ListValue.of("AAA7-FAST", "Fast Track")));
+        RefData.setListOfValues(null, "HearingChannel", "{\"list_of_values\": [{\"key\": \"INTER\", \"value_en\": "
             + "\"In Person\", \"lov_order\": 1}]}");
 
         var caseTypes = refData.listOfValues("caseType", "AAA7", null, null, null, "Y");
@@ -216,13 +213,13 @@ class RefDataTest {
     }
 
     @Test
-    void servesTheCaseFlagsABootConfigurerGaveInPlaceOfAFile() throws IOException {
+    void servesTheCaseFlagsAServiceGaveInPlaceOfAFile() throws IOException {
         write("caseflags/AAA7.json", "{\"flags\": [{\"FlagDetails\": [{\"name\": \"From the file\"}]}]}");
-        boot.setCaseFlags("aaa7",
+        RefData.setCaseFlags("aaa7", List.of(
             CaseFlag.category("Party",
                 CaseFlag.flag("PF0002", "Vulnerable user").relevantToHearings().availableExternally(),
                 CaseFlag.category("Reasonable adjustment",
-                    CaseFlag.flag("RA0019", "Step free access").welsh("Mynediad heb risiau"))).welsh("Parti"));
+                    CaseFlag.flag("RA0019", "Step free access").welsh("Mynediad heb risiau"))).welsh("Parti")));
 
         var party = details(refData.caseFlags("AAA7", null, "Y", null).orElseThrow()).get(0);
         assertThat(party.get("name").asText()).isEqualTo("Party");
@@ -242,16 +239,16 @@ class RefDataTest {
     }
 
     @Test
-    void servesABootConfigurersVenuesInPlaceOfTheFilesWithTheSameId() throws IOException {
+    void servesAServicesVenuesInPlaceOfTheFilesWithTheSameId() throws IOException {
         write("court-venues.json", """
             [
               {"epimms_id": "20262", "site_name": "From the file"},
               {"epimms_id": "827534", "site_name": "Aberystwyth", "court_type_id": "10"}
             ]
             """);
-        boot.addCourtVenues("[{\"epimms_id\": \"111\", \"site_name\": \"Saved\"}]");
-        boot.addCourtVenues(CourtVenue.of("20262", "Central London", "10").inRegion("1", "London")
-            .at("Thomas More Building", "WC2A 2LL"));
+        RefData.addCourtVenues("[{\"epimms_id\": \"111\", \"site_name\": \"Saved\"}]");
+        RefData.addCourtVenues(List.of(CourtVenue.of("20262", "Central London", "10").inRegion("1", "London")
+            .at("Thomas More Building", "WC2A 2LL")));
 
         assertThat(refData.courtVenues(Map.of())).extracting(venue -> venue.get("site_name").asText())
             .containsExactly("Central London", "Aberystwyth", "Saved");
@@ -263,9 +260,11 @@ class RefDataTest {
 
     @Test
     void refusesASavedResponseThatIsNotJson() {
-        boot.setCaseFlags("AAA7", "not json");
-
-        assertThatThrownBy(RefData::checkBootConfig).hasMessageContaining("AAA7's case flags");
+        assertThatThrownBy(() -> RefData.setCaseFlags("AAA7", "not json")).hasMessageContaining("AAA7's case flags");
+        assertThatThrownBy(() -> RefData.addCourtVenues("{\"epimms_id\": \"1\"}"))
+            .hasMessageContaining("JSON array");
+        assertThatThrownBy(() -> RefData.setListOfValues("AAA7", "HearingType", "{}"))
+            .hasMessageContaining("list_of_values");
     }
 
     private static List<JsonNode> details(JsonNode response) {

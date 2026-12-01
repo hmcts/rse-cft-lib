@@ -4,7 +4,7 @@ import java.util.List;
 
 /**
  * A case flag, or a category of them, as rd-commondata-api keeps a service's, for
- * {@link CFTLibBoot#setCaseFlags(String, CaseFlag...)}. A flag's path and whether it is a parent follow from where it
+ * {@link CFTLib#setCaseFlags(String, CaseFlag...)}. A flag's path and whether it is a parent follow from where it
  * is in the tree.
  *
  * @param flagCode            the flag's code, such as RA0019, or CATGRY for a category

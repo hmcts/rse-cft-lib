@@ -174,10 +174,10 @@ Note that your CFTLibConfigurer implementation must be in the cftlib sourceset.
 
 #### Configuring cftlib before it starts
 
-Some things have to be known before the services and containers start, which is before any
-`CFTLibConfigurer` runs: ExUI's environment, the Service Bus emulator's subscriptions, and the
-reference data the `refData` feature serves. A `CFTLibBootConfigurer` in the cftlib sourceset
-declares them in Java, as ccd-config-generator's `CCDConfig` declares a case type:
+A `CFTLibConfigurer` runs once cftlib is up. By then the containers cftlib starts have read what
+they only read as they start: ExUI its environment, and the Service Bus emulator its topics and
+subscriptions. A `CFTLibBootConfigurer` in the cftlib sourceset configures these before anything
+starts:
 
 ```java
 public class CivilCftlibBoot implements CFTLibBootConfigurer {
@@ -187,16 +187,6 @@ public class CivilCftlibBoot implements CFTLibBootConfigurer {
     // ExUI's hearings tab calls this service, on port 4000, for CIVIL cases, and the Service Bus
     // emulator gets hmc-to-civil-subscription, receiving HMC's updates for AAA6 and AAA7.
     boot.addHearingsService(HearingsService.of("CIVIL", 4000, "AAA6", "AAA7"));
-
-    boot.setListOfValues("AAA7", "HearingType",
-        ListValue.of("AAA7-TRI", "Trial", "Treial"),
-        ListValue.of("AAA7-DIS", "Disposal Hearing"));
-    boot.setCaseFlags("AAA7",
-        CaseFlag.category("Party",
-            CaseFlag.flag("PF0002", "Vulnerable user").relevantToHearings(),
-            CaseFlag.category("Reasonable adjustment",
-                CaseFlag.flag("RA0019", "Step free / wheelchair access").relevantToHearings())));
-    boot.addCourtVenues(CourtVenue.of("20262", "Central London County Court", "10").inRegion("1", "London"));
   }
 }
 ```
@@ -209,9 +199,8 @@ uk.gov.hmcts.reform.civil.cftlib.CivilCftlibBoot
 ```
 
 It runs before Spring starts, so it needs a public no-argument constructor and can't be injected
-with anything. What it configures for a feature the task hasn't turned on is ignored, with a
-warning. [Hearings](#hearings-and-the-hmi-stand-in) and [reference data](#reference-data) describe
-each part.
+with anything. A hearings service is ignored, with a warning, if the task hasn't turned on `hmc`.
+See [Hearings](#hearings-and-the-hmi-stand-in).
 
 #### Test users
 
@@ -701,7 +690,7 @@ also have HMI reject the next request, for any case or one case, with a 400, whi
 in `EXCEPTION`. Refresh the page to see HMC's status after answering.
 
 To have HMI answer by itself, as List Assist would after listing a hearing, turn on automatic
-responses on the page, call `setHmiAutoRespond(true)` in a `CFTLibBootConfigurer`, or set
+responses on the page, call `setHmiAutoRespond(true)` on `CFTLib`, or set
 `RSE_LIB_HMI_AUTO_RESPOND=true` on the task. HMI then lists new
 and amended hearings, and confirms cancellations, once HMC has recorded that it accepted the
 request.
@@ -741,7 +730,7 @@ the runtime, unless the build sets them (`SERVICES_PRD_COMMONDATA_API`,
 `SERVICES_PRD_LOCATION_API`, `SERVICES_LOCATION_API`, `SERVICES_LOCATION_REF_API_URL`,
 `SERVICES_PRD_JUDICIAL_API` and `SERVICES_CASE_JUDICIAL_API`). `hmc` turns it on.
 
-The service supplies the data in a [`CFTLibBootConfigurer`](#configuring-cftlib-before-it-starts):
+The service supplies the data with `CFTLib` in its `CFTLibConfigurer`:
 
 | Method | Answers |
 | --- | --- |
@@ -749,16 +738,28 @@ The service supplies the data in a [`CFTLibBootConfigurer`](#configuring-cftlib-
 | `setCaseFlags(serviceId, CaseFlag...)` | `GET /refdata/commondata/caseflags/service-id={id}` |
 | `addCourtVenues(CourtVenue...)` | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode |
 
+```java
+lib.setListOfValues("AAA7", "HearingType",
+    ListValue.of("AAA7-TRI", "Trial", "Treial"),
+    ListValue.of("AAA7-DIS", "Disposal Hearing"));
+lib.setCaseFlags("AAA7",
+    CaseFlag.category("Party",
+        CaseFlag.flag("PF0002", "Vulnerable user").relevantToHearings(),
+        CaseFlag.category("Reasonable adjustment",
+            CaseFlag.flag("RA0019", "Step free / wheelchair access").relevantToHearings())));
+lib.addCourtVenues(CourtVenue.of("20262", "Central London County Court", "10").inRegion("1", "London"));
+```
+
 A list's order is the order the values are given in, and a value's children, such as a case
 type's sub-types, are given with `withChildren`. A flag's path, and whether it's a parent, follow
 from where it is in the tree. Each method also takes a JSON string, the body the real API returns,
 so a response saved from AAT, or a stub a service shares with its other environments, can be used
-as it is. The JSON is checked as cftlib starts.
+as it is. JSON that isn't a response of that kind fails the call.
 
 The data can also be files under `src/cftlib/refdata` (`RSE_LIB_REFDATA_DIR`), which are read on
 each request, so an edit applies without a restart. Each file is either the body the real API
-returns or the same rows as a JSON array. A service's case flags from a boot configurer replace
-its file; lists and venues are served alongside the files', a boot configurer's venue replacing a
+returns or the same rows as a JSON array. A service's case flags given with `CFTLib` replace its
+file; lists and venues are served alongside the files', a venue given with `CFTLib` replacing a
 file's with the same ePIMMS id.
 
 | File | Holds | Answers |
@@ -788,7 +789,7 @@ lib.createJudicialUser("judge@example.com", "9000001");
 `POST /refdata/judicial/users/search` by a `searchString` in their name or email.
 
 To take values from AAT, save its response, to a file under `RSE_LIB_REFDATA_DIR` or one the
-boot configurer reads, for example on the VPN with an IDAM token and an S2S token for a service
+configurer reads, for example on the VPN with an IDAM token and an S2S token for a service
 rd-commondata-api accepts:
 
 ```shell

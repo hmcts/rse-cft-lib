@@ -26,10 +26,6 @@ public class RefDataApi {
 
     private final RefData refData = RefData.fromEnvironment();
 
-    public RefDataApi() {
-        RefData.checkBootConfig();
-    }
-
     @GetMapping(value = "/refdata/commondata/lov/categories/{categoryId}", produces = MediaType.APPLICATION_JSON_VALUE)
     public Map<String, List<ObjectNode>> listOfValues(
         @PathVariable("categoryId") String categoryId,

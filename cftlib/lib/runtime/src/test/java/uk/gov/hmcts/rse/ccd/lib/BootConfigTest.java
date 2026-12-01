@@ -13,9 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import uk.gov.hmcts.rse.ccd.lib.api.CFTLibBoot;
 import uk.gov.hmcts.rse.ccd.lib.api.CFTLibBootConfigurer;
-import uk.gov.hmcts.rse.ccd.lib.api.CourtVenue;
 import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
-import uk.gov.hmcts.rse.ccd.lib.api.ListValue;
 
 class BootConfigTest {
 
@@ -25,8 +23,7 @@ class BootConfigTest {
     public static class ServiceBoot implements CFTLibBootConfigurer {
         @Override
         public void configure(CFTLibBoot boot) {
-            boot.setListOfValues("aaa7", "HearingType", ListValue.of("AAA7-TRI", "Trial"));
-            boot.addCourtVenues(CourtVenue.of("20262", "Central London", "10"));
+            boot.addHearingsService(HearingsService.of("civil", 4000, "AAA7"));
         }
     }
 
@@ -45,13 +42,9 @@ class BootConfigTest {
         var tests = manifest(dir, "libTest", services);
         var other = manifest(dir, "ccdDataStoreApi", dir.resolve("empty"));
 
-        var config = BootConfig.load(List.of(runtime, other, application, tests), Set.of("refData"));
+        var config = BootConfig.load(List.of(runtime, other, application, tests), Set.of("hmc"));
 
-        assertThat(config.lists()).singleElement().satisfies(list -> {
-            assertThat(list.serviceId()).isEqualTo("AAA7");
-            assertThat(list.values()).extracting(ListValue::key).containsExactly("AAA7-TRI");
-        });
-        assertThat(config.courtVenues()).hasSize(1);
+        assertThat(config.hearingsServices()).extracting(HearingsService::jurisdiction).containsExactly("civil");
     }
 
     @Test
@@ -59,17 +52,7 @@ class BootConfigTest {
         var config = BootConfig.load(List.of(manifest(dir, "runtime", dir), manifest(dir, "application", dir)),
             Set.of());
 
-        assertThat(config.lists()).isEmpty();
         assertThat(config.hearingsServices()).isEmpty();
-    }
-
-    @Test
-    void warnsAboutReferenceDataWithoutTheRefDataFeature() {
-        var config = new BootConfig();
-        config.setCaseFlags("AAA7", "{\"flags\": []}");
-
-        assertThat(config.check(Set.of("hmc"))).singleElement().asString().contains("features 'refData'");
-        assertThat(config.check(Set.of("refData"))).isEmpty();
     }
 
     @Test
@@ -82,16 +65,12 @@ class BootConfigTest {
     }
 
     @Test
-    void listsAndVenuesGivenAgainReplaceTheFirst() {
+    void jurisdictionGivenAgainReplacesTheFirst() {
         var config = new BootConfig();
-        config.setListOfValues("AAA7", "HearingType", ListValue.of("A", "First"));
-        config.setListOfValues("aaa7", "HearingType", ListValue.of("B", "Second"));
-        config.setListOfValues(null, "HearingType", ListValue.of("C", "Every service"));
-        config.addCourtVenues(CourtVenue.of("1", "Old", "10"));
-        config.addCourtVenues(CourtVenue.of("1", "New", "10"));
+        config.addHearingsService(HearingsService.of("CIVIL", 4000, "AAA7"));
+        config.addHearingsService(HearingsService.of("civil", 4001, "AAA7"));
 
-        assertThat(config.lists()).extracting(list -> list.values().get(0).key()).containsExactly("B", "C");
-        assertThat(config.courtVenues()).extracting(CourtVenue::siteName).containsExactly("New");
+        assertThat(config.hearingsServices()).extracting(HearingsService::port).containsExactly(4001);
     }
 
     @Test

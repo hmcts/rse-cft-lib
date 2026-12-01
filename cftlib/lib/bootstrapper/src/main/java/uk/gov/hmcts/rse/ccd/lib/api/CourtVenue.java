@@ -1,7 +1,7 @@
 package uk.gov.hmcts.rse.ccd.lib.api;
 
 /**
- * A court venue, as rd-location-ref-api keeps it, for {@link CFTLibBoot#addCourtVenues(CourtVenue...)}. It is open, a
+ * A court venue, as rd-location-ref-api keeps it, for {@link CFTLib#addCourtVenues(CourtVenue...)}. It is open, a
  * hearing location and a case management location.
  *
  * @param epimmsId    the venue's ePIMMS id, which cases and hearing requests name it by

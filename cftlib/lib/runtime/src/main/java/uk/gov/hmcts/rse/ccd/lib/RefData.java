@@ -42,9 +42,9 @@ import uk.gov.hmcts.rse.ccd.lib.api.ListValue;
  * </ul>
  * A row's {@code child_nodes} are rows too, as rd-commondata-api returns them with isChildRequired=Y.
  *
- * <p>A service's {@code CFTLibBootConfigurer} can give the same data in Java, or as saved responses, which
- * {@link BootConfig} keeps. A service's case flags from there replace any file of them, and its lists and venues are
- * served alongside the files'.
+ * <p>A service's {@code CFTLibConfigurer} can give the same data with {@code CFTLib}, in Java or as saved responses.
+ * A service's case flags from there replace any file of them, its lists are served alongside the files' and its venues
+ * replace any in the file with the same ePIMMS id.
  *
  * <p>Judges are the IDAM users a service names with {@code CFTLib.createJudicialUser}, so the judges people can sign in
  * as are the judges ExUI offers.
@@ -58,6 +58,14 @@ public class RefData {
     private static final List<String> LOV_OPTIONAL_FIELDS = List.of("external_reference_type", "external_reference");
     private static final Map<String, Person> PEOPLE = new LinkedHashMap<>();
     private static final Map<String, String> JUDGES = new LinkedHashMap<>();
+    // What services gave with CFTLib: lists by service id and category, flags by service id, venues by ePIMMS id.
+    private static final Map<String, ConfiguredList> LISTS = new LinkedHashMap<>();
+    private static final Map<String, JsonNode> CASE_FLAGS = new LinkedHashMap<>();
+    private static final Map<String, JsonNode> VENUES = new LinkedHashMap<>();
+
+    // A list's rows, as rd-commondata-api returns them.
+    private record ConfiguredList(String serviceId, String category, JsonNode rows) {
+    }
 
     private final Path root;
 
@@ -86,20 +94,52 @@ public class RefData {
         JUDGES.put(key, Objects.requireNonNull(personalCode, "personalCode"));
     }
 
-    /**
-     * Read the saved responses the boot configurers gave, so one that isn't JSON stops cftlib starting rather than
-     * failing ExUI's requests later.
-     */
-    public static void checkBootConfig() {
-        var config = BootConfig.get();
-        config.lists().stream().filter(list -> list.json() != null)
-            .forEach(list -> parse(list.json(), "the " + list.category() + " list of values"));
-        config.caseFlags().forEach((service, flags) -> {
-            if (flags.json() != null) {
-                parse(flags.json(), service + "'s case flags");
-            }
-        });
-        config.courtVenueJson().forEach(json -> parse(json, "court venues"));
+    public static synchronized void setListOfValues(String serviceId, String category, List<ListValue> values) {
+        LISTS.put(listKey(serviceId, category),
+            new ConfiguredList(optionalServiceId(serviceId), category, lovRows(category, "", "", values)));
+    }
+
+    public static void setListOfValues(String serviceId, String category, String json) {
+        var what = "The " + category + " list of values";
+        var parsed = parse(json, what);
+        var rows = parsed.isArray() ? parsed : parsed.path("list_of_values");
+        if (!rows.isArray()) {
+            throw new IllegalArgumentException(what + " has no list_of_values array");
+        }
+        synchronized (RefData.class) {
+            LISTS.put(listKey(serviceId, category), new ConfiguredList(optionalServiceId(serviceId), category, rows));
+        }
+    }
+
+    public static synchronized void setCaseFlags(String serviceId, List<CaseFlag> flags) {
+        CASE_FLAGS.put(serviceId(serviceId), flagDetails(flags, List.of()));
+    }
+
+    public static void setCaseFlags(String serviceId, String json) {
+        var parsed = parse(json, serviceId + "'s case flags");
+        synchronized (RefData.class) {
+            CASE_FLAGS.put(serviceId(serviceId), parsed);
+        }
+    }
+
+    public static synchronized void addCourtVenues(List<CourtVenue> venues) {
+        venues.forEach(venue -> addVenue(venueJson(venue)));
+    }
+
+    public static void addCourtVenues(String json) {
+        var parsed = parse(json, "Court venues");
+        if (!parsed.isArray()) {
+            throw new IllegalArgumentException("Court venues must be a JSON array, as rd-location-ref-api gives them");
+        }
+        synchronized (RefData.class) {
+            parsed.forEach(RefData::addVenue);
+        }
+    }
+
+    static synchronized void clearConfigured() {
+        LISTS.clear();
+        CASE_FLAGS.clear();
+        VENUES.clear();
     }
 
     static synchronized void clearJudges() {
@@ -137,10 +177,10 @@ public class RefData {
     public Optional<ObjectNode> caseFlags(String serviceId, String flagType, String welshRequired,
                                           String availableExternalFlag) {
         var service = serviceId.trim().toUpperCase(Locale.ROOT);
-        var configured = BootConfig.get().caseFlags().get(service);
-        var json = configured == null ? read(root.resolve("caseflags").resolve(service + ".json"))
-            : configured.json() != null ? parse(configured.json(), service + "'s case flags")
-            : flagDetails(configured.flags(), List.of());
+        var json = configuredCaseFlags(service);
+        if (json == null) {
+            json = read(root.resolve("caseflags").resolve(service + ".json"));
+        }
         if (json == null) {
             return Optional.empty();
         }
@@ -234,10 +274,8 @@ public class RefData {
     private List<Row> lovTable() {
         var directory = root.resolve("lov");
         var rows = new ArrayList<Row>();
-        for (var list : BootConfig.get().lists()) {
-            var json = list.json() != null ? parse(list.json(), "the " + list.category() + " list of values")
-                : lovRows(list.category(), "", "", list.values());
-            flatten(json.isArray() ? json : json.path("list_of_values"), list.category(), list.serviceId(), rows);
+        for (var list : configuredLists()) {
+            flatten(list.rows(), list.category(), list.serviceId(), rows);
         }
         if (!Files.isDirectory(directory)) {
             return rows;
@@ -368,25 +406,48 @@ public class RefData {
         }
     }
 
-    // The file's venues, then the boot configurers', a venue replacing any before it with the same ePIMMS id.
+    // The file's venues, then those services gave, a venue replacing any in the file with the same ePIMMS id.
     private Stream<JsonNode> venues() {
         var venues = new LinkedHashMap<String, JsonNode>();
-        var sources = new ArrayList<JsonNode>();
         var file = read(root.resolve("court-venues.json"));
         if (file != null) {
-            sources.add(file);
-        }
-        var config = BootConfig.get();
-        config.courtVenueJson().forEach(json -> sources.add(parse(json, "court venues")));
-        sources.add(MAPPER.valueToTree(config.courtVenues().stream().map(RefData::venueJson).toList()));
-        var unnamed = 0;
-        for (var source : sources) {
-            for (var venue : source) {
+            var unnamed = 0;
+            for (var venue : file) {
                 var id = venue.path("epimms_id").asText("");
-                venues.put(id.isEmpty() ? "unnamed-" + unnamed++ : id, venue);
+                venues.put(id.isEmpty() ? "file-" + unnamed++ : id, venue);
             }
         }
+        synchronized (RefData.class) {
+            venues.putAll(VENUES);
+        }
         return venues.values().stream();
+    }
+
+    // Keyed by ePIMMS id, so a venue given again replaces the first. Venues without one are all kept.
+    private static void addVenue(JsonNode venue) {
+        var id = venue.path("epimms_id").asText("");
+        VENUES.put(id.isEmpty() ? "unnamed-" + VENUES.size() : id, venue);
+    }
+
+    private static synchronized List<ConfiguredList> configuredLists() {
+        return List.copyOf(LISTS.values());
+    }
+
+    private static synchronized JsonNode configuredCaseFlags(String serviceId) {
+        return CASE_FLAGS.get(serviceId);
+    }
+
+    private static String listKey(String serviceId, String category) {
+        return Objects.requireNonNullElse(optionalServiceId(serviceId), "") + "/"
+            + Objects.requireNonNull(category, "category");
+    }
+
+    private static String optionalServiceId(String serviceId) {
+        return serviceId == null ? null : serviceId(serviceId);
+    }
+
+    private static String serviceId(String serviceId) {
+        return Objects.requireNonNull(serviceId, "serviceId").trim().toUpperCase(Locale.ROOT);
     }
 
     // As rd-commondata-api returns them: positions are orders, and children name their parent.
@@ -462,7 +523,7 @@ public class RefData {
         try {
             return MAPPER.readTree(json);
         } catch (IOException e) {
-            throw new IllegalArgumentException("A CFTLibBootConfigurer gave " + what + " that aren't JSON", e);
+            throw new IllegalArgumentException("Not JSON: " + what + " given to cftlib", e);
         }
     }
 

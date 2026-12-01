@@ -64,7 +64,7 @@ cftlibTest {
     authMode = AuthMode.Local
     // CamundaTests and WorkAllocationTests: work allocation, which brings the Camunda engine, in-process.
     features 'wa'
-    // RefDataTests: the reference data ExUI reads, from CftlibBoot and src/cftlib/refdata. hmc brings it too, but
+    // RefDataTests: the reference data ExUI reads, from CFTLibConfig and src/cftlib/refdata. hmc brings it too, but
     // needs docker.
     features 'refData'
     if (System.getenv('RSE_LIB_DEPENDENCY_MODE') != 'process') {

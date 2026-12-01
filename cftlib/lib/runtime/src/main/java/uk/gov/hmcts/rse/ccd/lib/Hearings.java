@@ -103,9 +103,7 @@ public class Hearings {
         thread.setDaemon(true);
         return thread;
     });
-    // Read when the runtime first uses the class, after LibRunner has run the boot configurers.
-    private static volatile boolean autoRespond = Boolean.parseBoolean(System.getenv(AUTO_RESPOND))
-        || Boolean.TRUE.equals(BootConfig.get().hmiAutoRespond());
+    private static volatile boolean autoRespond = Boolean.parseBoolean(System.getenv(AUTO_RESPOND));
     private static volatile Hearings instance;
 
     private final CFTLibApiImpl api;
