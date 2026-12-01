@@ -45,6 +45,8 @@ public class LibRunner {
         setConfigProperties(Arrays.asList(args));
         // Consumers may also launch plain Java support processes. Only applications with the agent report ready.
         ControlPlane.expectApps(supervisedApps(Arrays.asList(args)));
+        // Before anything starts, since the runtime reads it as it starts ExUI and the Service Bus emulator.
+        BootConfig.set(BootConfig.load(Arrays.asList(args), Features.enabled(getenv())));
         var threads = new ArrayList<Thread>();
         {
             var runtime = args[0];
@@ -428,7 +430,7 @@ public class LibRunner {
     }
 
     @SneakyThrows
-    private static URL toURL(String s) {
+    static URL toURL(String s) {
         return new File(s).toURI().toURL();
     }
 }

@@ -21,8 +21,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import uk.gov.hmcts.rse.ccd.lib.test.CftlibTest;
 
 /**
- * The refData feature's stand-in for the reference data ExUI reads, serving src/cftlib/refdata and the judge
- * CFTLibConfig names.
+ * The refData feature's stand-in for the reference data ExUI reads, serving what CftlibBoot gives, what's under
+ * src/cftlib/refdata and the judge CFTLibConfig names.
  */
 // The same context as LibConsumerApplicationTests, which Spring reuses rather than starting another on the same port.
 @AutoConfigureMockMvc

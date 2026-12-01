@@ -2,6 +2,7 @@ package uk.gov.hmcts.rse.ccd.lib;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 
@@ -142,6 +143,14 @@ final class XuiEnvironment {
         env.put("SERVICES_JUDICIAL_BOOKING_API_PATH", value(source, "SERVICES_JUDICIAL_BOOKING_API_PATH",
             "http://am-judicial-booking-service-aat.service.core-compute-aat.internal"));
 
+        if ("localAuth".equals(source.get("RSE_LIB_AUTH-MODE")) && Features.enabled(source, "hmc")) {
+            // Each hearings service's hearings component, in this JVM, which the hearings tab calls for a case in
+            // the service's jurisdiction.
+            for (var service : BootConfig.get().hearingsServices()) {
+                env.put("SERVICES_HEARINGS_COMPONENT_API_" + service.jurisdiction().toUpperCase(Locale.ROOT),
+                    jvm + ":" + service.port());
+            }
+        }
         env.putAll(overrides(rawSource));
         return forNetwork(env, network);
     }

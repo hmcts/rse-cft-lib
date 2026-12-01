@@ -11,6 +11,7 @@ import java.util.Properties;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
 
 class XuiEnvironmentTest {
 
@@ -340,6 +341,22 @@ class XuiEnvironmentTest {
 
         assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
             .containsEntry("SERVICES_PRD_COMMONDATA_API", "http://rd-commondata-api-aat.service.core-compute-aat.internal");
+    }
+
+    @Test
+    void manageCasesCallsEachHearingsServicesComponentInThisJvm() {
+        var boot = new BootConfig();
+        boot.addHearingsService(HearingsService.of("civil", 4000, "AAA7"));
+        BootConfig.set(boot);
+        var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc");
+        try {
+            assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.DOCKER, 3000))
+                .containsEntry("SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://host.docker.internal:4000");
+            assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
+                .containsEntry("SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://localhost:4000");
+        } finally {
+            BootConfig.set(new BootConfig());
+        }
     }
 
     @Test

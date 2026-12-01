@@ -62,7 +62,7 @@ class HmcTests extends CftlibTest {
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final Gson gson = new Gson();
-    // Hearing updates for every service, from the subscription in src/cftlib/servicebus.json.
+    // Hearing updates for NFD's service id, from the subscription CftlibBoot's hearings service gets.
     private ServiceBusReceiverClient updates;
     private final List<Map> received = new ArrayList<>();
     private String token;
@@ -74,7 +74,7 @@ class HmcTests extends CftlibTest {
             .connectionString(System.getProperty("RSE_LIB_SERVICEBUS_CONNECTION_STRING"))
             .receiver()
             .topicName("hmc-to-cft")
-            .subscriptionName("cftlib-hearing-updates")
+            .subscriptionName("hmc-to-divorce-subscription")
             .receiveMode(ServiceBusReceiveMode.RECEIVE_AND_DELETE)
             .buildClient();
 

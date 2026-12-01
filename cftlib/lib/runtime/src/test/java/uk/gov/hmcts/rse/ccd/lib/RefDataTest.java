@@ -15,6 +15,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import uk.gov.hmcts.rse.ccd.lib.api.CaseFlag;
+import uk.gov.hmcts.rse.ccd.lib.api.CourtVenue;
+import uk.gov.hmcts.rse.ccd.lib.api.ListValue;
 
 class RefDataTest {
 
@@ -24,15 +27,20 @@ class RefDataTest {
     Path root;
     private RefData refData;
 
+    private BootConfig boot;
+
     @BeforeEach
     void setUp() {
         refData = new RefData(root);
         RefData.clearJudges();
+        boot = new BootConfig();
+        BootConfig.set(boot);
     }
 
     @AfterEach
     void tearDown() {
         RefData.clearJudges();
+        BootConfig.set(new BootConfig());
     }
 
     @Test
@@ -182,6 +190,82 @@ class RefDataTest {
         assertThatThrownBy(() -> RefData.addJudge("nobody@example.com", "1"))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("createIdamUser");
+    }
+
+    @Test
+    void servesTheListsABootConfigurerGaveInTheirOrder() {
+        boot.setListOfValues("AAA7", "caseType",
+            ListValue.of("AAA7-SMALL", "Small Claims", "Hawliadau Bychain")
+                .withChildren("caseSubType", ListValue.of("AAA7-SMALL-SUB", "Small Claims")),
+            ListValue.of("AAA7-FAST", "Fast Track"));
+        boot.setListOfValues(null, "HearingChannel", "{\"list_of_values\": [{\"key\": \"INTER\", \"value_en\": "
+            + "\"In Person\", \"lov_order\": 1}]}");
+
+        var caseTypes = refData.listOfValues("caseType", "AAA7", null, null, null, "Y");
+        assertThat(caseTypes).extracting(value -> value.get("key").asText()).containsExactly("AAA7-SMALL", "AAA7-FAST");
+        assertThat(caseTypes.get(0).get("value_cy").asText()).isEqualTo("Hawliadau Bychain");
+        assertThat(caseTypes.get(0).get("lov_order").asInt()).isEqualTo(1);
+        var child = caseTypes.get(0).get("child_nodes").get(0);
+        assertThat(child.get("category_key").asText()).isEqualTo("caseSubType");
+        assertThat(child.get("parent_category").asText()).isEqualTo("caseType");
+        assertThat(child.get("parent_key").asText()).isEqualTo("AAA7-SMALL");
+        assertThat(refData.listOfValues("caseSubType", "AAA7", "caseType", "AAA7-SMALL", null, null)).hasSize(1);
+
+        assertThat(refData.listOfValues("HearingChannel", "AAA7", null, null, null, null))
+            .extracting(value -> value.get("key").asText()).containsExactly("INTER");
+    }
+
+    @Test
+    void servesTheCaseFlagsABootConfigurerGaveInPlaceOfAFile() throws IOException {
+        write("caseflags/AAA7.json", "{\"flags\": [{\"FlagDetails\": [{\"name\": \"From the file\"}]}]}");
+        boot.setCaseFlags("aaa7",
+            CaseFlag.category("Party",
+                CaseFlag.flag("PF0002", "Vulnerable user").relevantToHearings().availableExternally(),
+                CaseFlag.category("Reasonable adjustment",
+                    CaseFlag.flag("RA0019", "Step free access").welsh("Mynediad heb risiau"))).welsh("Parti"));
+
+        var party = details(refData.caseFlags("AAA7", null, "Y", null).orElseThrow()).get(0);
+        assertThat(party.get("name").asText()).isEqualTo("Party");
+        assertThat(party.get("isParent").asBoolean()).isTrue();
+        assertThat(party.get("Path")).isEmpty();
+        var vulnerable = party.get("childFlags").get(0);
+        assertThat(vulnerable.get("isParent").asBoolean()).isFalse();
+        assertThat(vulnerable.get("hearingRelevant").asBoolean()).isTrue();
+        assertThat(vulnerable.get("Path").get(0).asText()).isEqualTo("Party");
+        var stepFree = party.get("childFlags").get(1).get("childFlags").get(0);
+        assertThat(stepFree.get("Path")).extracting(JsonNode::asText)
+            .containsExactly("Party", "Reasonable adjustment");
+        assertThat(stepFree.get("name_cy").asText()).isEqualTo("Mynediad heb risiau");
+
+        var external = details(refData.caseFlags("AAA7", null, null, "Y").orElseThrow()).get(0);
+        assertThat(external.get("childFlags")).hasSize(1);
+    }
+
+    @Test
+    void servesABootConfigurersVenuesInPlaceOfTheFilesWithTheSameId() throws IOException {
+        write("court-venues.json", """
+            [
+              {"epimms_id": "20262", "site_name": "From the file"},
+              {"epimms_id": "827534", "site_name": "Aberystwyth", "court_type_id": "10"}
+            ]
+            """);
+        boot.addCourtVenues("[{\"epimms_id\": \"111\", \"site_name\": \"Saved\"}]");
+        boot.addCourtVenues(CourtVenue.of("20262", "Central London", "10").inRegion("1", "London")
+            .at("Thomas More Building", "WC2A 2LL"));
+
+        assertThat(refData.courtVenues(Map.of())).extracting(venue -> venue.get("site_name").asText())
+            .containsExactly("Central London", "Aberystwyth", "Saved");
+        var london = refData.searchCourtVenues(Map.of("search-string", "wc2a")).get(0);
+        assertThat(london.get("court_name").asText()).isEqualTo("Central London");
+        assertThat(london.get("region").asText()).isEqualTo("London");
+        assertThat(london.get("is_hearing_location").asText()).isEqualTo("Y");
+    }
+
+    @Test
+    void refusesASavedResponseThatIsNotJson() {
+        boot.setCaseFlags("AAA7", "not json");
+
+        assertThatThrownBy(RefData::checkBootConfig).hasMessageContaining("AAA7's case flags");
     }
 
     private static List<JsonNode> details(JsonNode response) {

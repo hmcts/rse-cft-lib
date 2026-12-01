@@ -388,6 +388,8 @@ class LibConsumerApplicationTests extends CftlibTest {
         assertThat(env.contains(expected), is(true));
         // The refData feature points ExUI's reference data at the runtime, on the S2S port this project sets.
         assertThat(env.contains("SERVICES_PRD_COMMONDATA_API=http://host.docker.internal:7431"), is(true));
+        // CftlibBoot's hearings service: the hearings tab calls this application for NFD's hearings.
+        assertThat(env.contains("SERVICES_HEARINGS_COMPONENT_API_DIVORCE=http://host.docker.internal:4013"), is(true));
     }
 
 

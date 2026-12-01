@@ -11,6 +11,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
 
 class ServiceBusConfigTest {
 
@@ -57,6 +58,28 @@ class ServiceBusConfigTest {
         var topic = namespace.getAsJsonArray("Topics").get(0).getAsJsonObject();
         assertThat(topic.get("Name").getAsString()).isEqualTo("hmc-to-cft");
         assertThat(subscriptionNames(topic)).containsExactly("hmc-to-civil");
+    }
+
+    @Test
+    void subscribesEachHearingsServiceToItsServicesUpdates(@TempDir Path dir) throws Exception {
+        var boot = new BootConfig();
+        boot.addHearingsService(HearingsService.of("CIVIL", 4000, "AAA7", "AAA6"));
+        BootConfig.set(boot);
+        var config = dir.resolve("Config.json");
+        try {
+            ServiceBusConfig.write(config, Map.of("RSE_LIB_FEATURES", "servicebus,hmc"));
+        } finally {
+            BootConfig.set(new BootConfig());
+        }
+
+        var topic = JsonParser.parseString(Files.readString(config)).getAsJsonObject()
+            .getAsJsonObject("UserConfig").getAsJsonArray("Namespaces").get(0).getAsJsonObject()
+            .getAsJsonArray("Topics").get(0).getAsJsonObject();
+        assertThat(topic.get("Name").getAsString()).isEqualTo("hmc-to-cft");
+        assertThat(subscriptionNames(topic)).containsExactly("hmc-to-civil-subscription");
+        assertThat(topic.getAsJsonArray("Subscriptions").get(0).getAsJsonObject().getAsJsonArray("Rules").get(0)
+            .getAsJsonObject().getAsJsonObject("Properties").getAsJsonObject("SqlFilter").get("SqlExpression")
+            .getAsString()).isEqualTo("hmctsServiceId IN ('AAA7','AAA6')");
     }
 
     private static List<String> subscriptionNames(JsonObject topic) {

@@ -33,14 +33,6 @@
           ]
         }
       ]
-    },
-    {
-      "Name": "hmc-to-cft",
-      "Subscriptions": [
-        {
-          "Name": "cftlib-hearing-updates"
-        }
-      ]
     }
   ]
 }

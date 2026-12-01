@@ -59,6 +59,8 @@ public class Hearings {
     // In java.io.tmpdir, as the hmcCftHearingService service's arguments expect.
     static final String ROOM_ATTRIBUTES_FILE = "cftlib-hmc-room-attributes.json";
     static final String AUTO_RESPOND = "RSE_LIB_HMI_AUTO_RESPOND";
+    // HMC's topic for hearing updates, which services subscribe to.
+    static final String HMC_TO_CFT_TOPIC = "hmc-to-cft";
 
     // HMC's statuses for a hearing whose request HMI has acknowledged, by the request's method.
     private static final Map<String, String> ACKNOWLEDGED = Map.of(
@@ -101,7 +103,9 @@ public class Hearings {
         thread.setDaemon(true);
         return thread;
     });
-    private static volatile boolean autoRespond = Boolean.parseBoolean(System.getenv(AUTO_RESPOND));
+    // Read when the runtime first uses the class, after LibRunner has run the boot configurers.
+    private static volatile boolean autoRespond = Boolean.parseBoolean(System.getenv(AUTO_RESPOND))
+        || Boolean.TRUE.equals(BootConfig.get().hmiAutoRespond());
     private static volatile Hearings instance;
 
     private final CFTLibApiImpl api;

@@ -21,6 +21,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import uk.gov.hmcts.rse.ccd.lib.api.CaseFlag;
+import uk.gov.hmcts.rse.ccd.lib.api.CourtVenue;
+import uk.gov.hmcts.rse.ccd.lib.api.ListValue;
 
 /**
  * Reference data with the refData feature: the lists of values and case flags rd-commondata-api keeps, the court
@@ -38,6 +41,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  *   <li>{@code court-venues.json}: court venues.</li>
  * </ul>
  * A row's {@code child_nodes} are rows too, as rd-commondata-api returns them with isChildRequired=Y.
+ *
+ * <p>A service's {@code CFTLibBootConfigurer} can give the same data in Java, or as saved responses, which
+ * {@link BootConfig} keeps. A service's case flags from there replace any file of them, and its lists and venues are
+ * served alongside the files'.
  *
  * <p>Judges are the IDAM users a service names with {@code CFTLib.createJudicialUser}, so the judges people can sign in
  * as are the judges ExUI offers.
@@ -79,6 +86,22 @@ public class RefData {
         JUDGES.put(key, Objects.requireNonNull(personalCode, "personalCode"));
     }
 
+    /**
+     * Read the saved responses the boot configurers gave, so one that isn't JSON stops cftlib starting rather than
+     * failing ExUI's requests later.
+     */
+    public static void checkBootConfig() {
+        var config = BootConfig.get();
+        config.lists().stream().filter(list -> list.json() != null)
+            .forEach(list -> parse(list.json(), "the " + list.category() + " list of values"));
+        config.caseFlags().forEach((service, flags) -> {
+            if (flags.json() != null) {
+                parse(flags.json(), service + "'s case flags");
+            }
+        });
+        config.courtVenueJson().forEach(json -> parse(json, "court venues"));
+    }
+
     static synchronized void clearJudges() {
         PEOPLE.clear();
         JUDGES.clear();
@@ -113,7 +136,11 @@ public class RefData {
      */
     public Optional<ObjectNode> caseFlags(String serviceId, String flagType, String welshRequired,
                                           String availableExternalFlag) {
-        var json = read(root.resolve("caseflags").resolve(serviceId.trim().toUpperCase(Locale.ROOT) + ".json"));
+        var service = serviceId.trim().toUpperCase(Locale.ROOT);
+        var configured = BootConfig.get().caseFlags().get(service);
+        var json = configured == null ? read(root.resolve("caseflags").resolve(service + ".json"))
+            : configured.json() != null ? parse(configured.json(), service + "'s case flags")
+            : flagDetails(configured.flags(), List.of());
         if (json == null) {
             return Optional.empty();
         }
@@ -207,6 +234,11 @@ public class RefData {
     private List<Row> lovTable() {
         var directory = root.resolve("lov");
         var rows = new ArrayList<Row>();
+        for (var list : BootConfig.get().lists()) {
+            var json = list.json() != null ? parse(list.json(), "the " + list.category() + " list of values")
+                : lovRows(list.category(), "", "", list.values());
+            flatten(json.isArray() ? json : json.path("list_of_values"), list.category(), list.serviceId(), rows);
+        }
         if (!Files.isDirectory(directory)) {
             return rows;
         }
@@ -336,14 +368,102 @@ public class RefData {
         }
     }
 
+    // The file's venues, then the boot configurers', a venue replacing any before it with the same ePIMMS id.
     private Stream<JsonNode> venues() {
-        var json = read(root.resolve("court-venues.json"));
-        if (json == null) {
-            return Stream.empty();
+        var venues = new LinkedHashMap<String, JsonNode>();
+        var sources = new ArrayList<JsonNode>();
+        var file = read(root.resolve("court-venues.json"));
+        if (file != null) {
+            sources.add(file);
         }
-        var venues = new ArrayList<JsonNode>();
-        json.forEach(venues::add);
-        return venues.stream();
+        var config = BootConfig.get();
+        config.courtVenueJson().forEach(json -> sources.add(parse(json, "court venues")));
+        sources.add(MAPPER.valueToTree(config.courtVenues().stream().map(RefData::venueJson).toList()));
+        var unnamed = 0;
+        for (var source : sources) {
+            for (var venue : source) {
+                var id = venue.path("epimms_id").asText("");
+                venues.put(id.isEmpty() ? "unnamed-" + unnamed++ : id, venue);
+            }
+        }
+        return venues.values().stream();
+    }
+
+    // As rd-commondata-api returns them: positions are orders, and children name their parent.
+    private static ArrayNode lovRows(String category, String parentCategory, String parentKey,
+                                     List<ListValue> values) {
+        var rows = MAPPER.createArrayNode();
+        for (var i = 0; i < values.size(); i++) {
+            var value = values.get(i);
+            var row = rows.addObject();
+            row.put("category_key", category);
+            row.put("key", value.key());
+            row.put("value_en", value.valueEn());
+            row.put("value_cy", Objects.requireNonNullElse(value.valueCy(), ""));
+            row.put("hint_text_en", Objects.requireNonNullElse(value.hintTextEn(), ""));
+            row.put("hint_text_cy", Objects.requireNonNullElse(value.hintTextCy(), ""));
+            row.put("lov_order", i + 1);
+            row.put("parent_category", parentCategory);
+            row.put("parent_key", parentKey);
+            row.put("active_flag", "Y");
+            if (!value.children().isEmpty()) {
+                row.set("child_nodes", lovRows(value.childCategory(), category, value.key(), value.children()));
+            }
+        }
+        return rows;
+    }
+
+    // As rd-commondata-api returns them, with each flag's path and whether it is a parent.
+    private static ArrayNode flagDetails(List<CaseFlag> flags, List<String> path) {
+        var details = MAPPER.createArrayNode();
+        for (var flag : flags) {
+            var json = details.addObject();
+            json.put("name", flag.name());
+            if (flag.nameCy() != null) {
+                json.put("name_cy", flag.nameCy());
+            }
+            json.put("hearingRelevant", flag.hearingRelevant());
+            json.put("flagComment", flag.flagComment());
+            json.put("defaultStatus", flag.defaultStatus());
+            json.put("externallyAvailable", flag.externallyAvailable());
+            json.put("flagCode", flag.flagCode());
+            var childPath = new ArrayList<>(path);
+            childPath.add(flag.name());
+            json.set("childFlags", flagDetails(flag.childFlags(), childPath));
+            json.set("Path", MAPPER.valueToTree(path));
+            json.put("isParent", CaseFlag.CATEGORY.equals(flag.flagCode()) || !flag.childFlags().isEmpty());
+        }
+        return details;
+    }
+
+    // As rd-location-ref-api returns an open court that is a hearing and case management location.
+    private static ObjectNode venueJson(CourtVenue venue) {
+        var json = MAPPER.createObjectNode();
+        json.put("court_venue_id", venue.epimmsId());
+        json.put("epimms_id", venue.epimmsId());
+        json.put("site_name", venue.siteName());
+        json.put("court_name", venue.siteName());
+        json.put("venue_name", venue.siteName());
+        json.put("court_type_id", venue.courtTypeId());
+        json.put("region_id", venue.regionId());
+        json.put("region", venue.region());
+        json.put("court_address", venue.address());
+        json.put("postcode", venue.postcode());
+        json.put("court_status", "Open");
+        json.put("open_for_public", "Yes");
+        json.put("location_type", "Court");
+        json.put("is_case_management_location", "Y");
+        json.put("is_hearing_location", "Y");
+        json.put("is_temporary_location", "N");
+        return json;
+    }
+
+    private static JsonNode parse(String json, String what) {
+        try {
+            return MAPPER.readTree(json);
+        } catch (IOException e) {
+            throw new IllegalArgumentException("A CFTLibBootConfigurer gave " + what + " that aren't JSON", e);
+        }
     }
 
     private static Predicate<JsonNode> matches(Map<String, String> query, String parameter, String field) {
