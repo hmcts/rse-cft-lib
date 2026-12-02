@@ -189,6 +189,7 @@ public class CftLibPlugin implements Plugin<Project> {
     }
 
 
+    // BootConfig looks for CFTLibBootConfigurers only in this manifest and libTest's, by their names.
     private File getHostApplicationManifestFile(Project project) {
         return cftlibBuildDir(project).file("hostApplication").getAsFile();
     }

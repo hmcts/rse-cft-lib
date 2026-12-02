@@ -27,20 +27,33 @@ class BootConfigTest {
         }
     }
 
+    /**
+     * A configurer on a CFT service's classpath, which isn't searched.
+     */
+    public static class CftServiceBoot implements CFTLibBootConfigurer {
+        @Override
+        public void configure(CFTLibBoot boot) {
+            boot.addHearingsService(HearingsService.of("PRIVATELAW", 4001, "ABA5"));
+        }
+    }
+
     @AfterEach
     void reset() {
         BootConfig.set(new BootConfig());
     }
 
     @Test
-    void runsTheConfigurersTheApplicationsListOnce(@TempDir Path dir) throws Exception {
+    void runsTheConfigurersOnTheApplicationsAndTestsClasspathsOnce(@TempDir Path dir) throws Exception {
         var services = dir.resolve("services");
         Files.createDirectories(services.resolve("META-INF/services"));
         Files.writeString(services.resolve(BootConfig.SERVICE_FILE), ServiceBoot.class.getName() + "\n");
         var runtime = manifest(dir, "runtime", services);
-        var application = manifest(dir, "application", services);
+        var application = manifest(dir, "hostApplication", services);
         var tests = manifest(dir, "libTest", services);
-        var other = manifest(dir, "ccdDataStoreApi", dir.resolve("empty"));
+        var cftService = dir.resolve("cft-service");
+        Files.createDirectories(cftService.resolve("META-INF/services"));
+        Files.writeString(cftService.resolve(BootConfig.SERVICE_FILE), CftServiceBoot.class.getName() + "\n");
+        var other = manifest(dir, "ccd-data-store-api", cftService);
 
         var config = BootConfig.load(List.of(runtime, other, application, tests), Set.of("hmc"));
 
@@ -49,7 +62,7 @@ class BootConfigTest {
 
     @Test
     void needsNothingWhenNoApplicationHasAConfigurer(@TempDir Path dir) throws Exception {
-        var config = BootConfig.load(List.of(manifest(dir, "runtime", dir), manifest(dir, "application", dir)),
+        var config = BootConfig.load(List.of(manifest(dir, "runtime", dir), manifest(dir, "hostApplication", dir)),
             Set.of());
 
         assertThat(config.hearingsServices()).isEmpty();
@@ -89,7 +102,7 @@ class BootConfigTest {
         Files.writeString(services.resolve(BootConfig.SERVICE_FILE), ResourceBoot.class.getName() + "\n");
         Files.writeString(services.resolve("jurisdiction.txt"), "SSCS");
 
-        var manifests = List.of(manifest(dir, "runtime", services), manifest(dir, "application", services));
+        var manifests = List.of(manifest(dir, "runtime", services), manifest(dir, "hostApplication", services));
 
         var config = BootConfig.load(manifests, Set.of("hmc"));
 

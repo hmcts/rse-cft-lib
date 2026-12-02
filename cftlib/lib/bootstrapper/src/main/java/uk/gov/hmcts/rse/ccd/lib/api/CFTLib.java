@@ -33,7 +33,8 @@ public interface CFTLib {
     /**
      * With the refData feature, one of rd-commondata-api's lists of values, such as HearingType, in the order ExUI
      * shows it. The stand-in serves it from GET /refdata/commondata/lov/categories/{category}. It replaces the list of
-     * the category given for the service before, and any under RSE_LIB_REFDATA_DIR.
+     * the category given for the service before, and the service's lists under RSE_LIB_REFDATA_DIR of its category
+     * and of its values' children's categories.
      *
      * @param serviceId the HMCTS service id, such as AAA7, or null for the list every service without its own gets
      * @param category  rd-commondata-api's category id, such as HearingType
@@ -45,7 +46,7 @@ public interface CFTLib {
      * /refdata/commondata/lov/categories/{category} returns it: {@code {"list_of_values": [...]}}, or the array. A
      * response saved from AAT, or from stubs the service shares with its other environments, works as it is.
      *
-     * @throws IllegalArgumentException if it isn't JSON
+     * @throws IllegalArgumentException if it isn't JSON, or isn't rows of JSON objects in either form
      */
     void setCommonDataList(String serviceId, String category, String json);
 
@@ -57,25 +58,27 @@ public interface CFTLib {
 
     /**
      * With the refData feature, a service's case flags as rd-commondata-api's GET
-     * /refdata/commondata/caseflags/service-id={id} returns them: {@code {"flags": [{"FlagDetails": [...]}]}}.
+     * /refdata/commondata/caseflags/service-id={id} returns them: {@code {"flags": [{"FlagDetails": [...]}]}}, or the
+     * FlagDetails array.
      *
-     * @throws IllegalArgumentException if it isn't JSON
+     * @throws IllegalArgumentException if it isn't JSON, or isn't flags as JSON objects in either form
      */
     void setCaseFlags(String serviceId, String json);
 
     /**
      * With the refData feature, court venues, which ExUI's hearing journeys and case management location searches
-     * offer. Each venue's court_venue_id is its ePIMMS id, and a venue with the same court_venue_id as one added
-     * before, or one under RSE_LIB_REFDATA_DIR, replaces it.
+     * offer, and the regions they name. A site has a venue for each of its court types, so a venue with the ePIMMS id
+     * and court type of one added before, or of rows under RSE_LIB_REFDATA_DIR, replaces them. Each venue's
+     * court_venue_id is its ePIMMS id.
      */
     void addCourtVenues(CourtVenue... venues);
 
     /**
      * With the refData feature, court venues as rd-location-ref-api's GET /refdata/location/court-venues returns them:
-     * a JSON array. A venue with the same court_venue_id as one added before, or one under RSE_LIB_REFDATA_DIR,
-     * replaces it.
+     * a JSON array. A venue with the epimms_id and court_type_id of one added before, or of rows under
+     * RSE_LIB_REFDATA_DIR, replaces them.
      *
-     * @throws IllegalArgumentException if it isn't a JSON array
+     * @throws IllegalArgumentException if it isn't a JSON array of objects, each with an epimms_id
      */
     void addCourtVenues(String json);
 

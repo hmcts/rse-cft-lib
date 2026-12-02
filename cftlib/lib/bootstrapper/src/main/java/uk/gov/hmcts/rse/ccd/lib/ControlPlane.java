@@ -1,6 +1,9 @@
 package uk.gov.hmcts.rse.ccd.lib;
 
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.Consumer;
 
 import lombok.SneakyThrows;
 import uk.gov.hmcts.rse.ccd.lib.api.CFTLib;
@@ -17,6 +20,10 @@ public class ControlPlane {
     private static final CountDownLatch API_READY = new CountDownLatch(1);
     private static volatile Throwable INIT_EXCEPTION;
     private static volatile CFTLib api;
+    // The application whose CFTLibConfigurers are running on this thread, which what they configure belongs to.
+    private static final ThreadLocal<String> CONFIGURING = new ThreadLocal<>();
+    // Told when an application's configurers run, so what they configured last time can be forgotten.
+    private static final List<Consumer<String>> CONFIGURING_LISTENERS = new CopyOnWriteArrayList<>();
 
     @SneakyThrows
     public static void waitForDB() {
@@ -100,6 +107,34 @@ public class ControlPlane {
     public static CFTLib getApi() {
         waitForBoot();
         return api;
+    }
+
+    /**
+     * Run an application's CFTLibConfigurers. A devtools restart runs them again, so what they configured the last
+     * time is forgotten first, leaving only what they configure now.
+     */
+    public static void configure(String app, Runnable configurers) {
+        CONFIGURING_LISTENERS.forEach(listener -> listener.accept(app));
+        CONFIGURING.set(app);
+        try {
+            configurers.run();
+        } finally {
+            CONFIGURING.remove();
+        }
+    }
+
+    /**
+     * The application whose CFTLibConfigurers are running on this thread, or null outside them, such as in a test.
+     */
+    public static String configuringApp() {
+        return CONFIGURING.get();
+    }
+
+    /**
+     * Be told the name of each application before its CFTLibConfigurers run.
+     */
+    public static void onConfigure(Consumer<String> listener) {
+        CONFIGURING_LISTENERS.add(listener);
     }
 
     public static void setApi(CFTLib api) {

@@ -36,6 +36,8 @@ public class ComposeRunner implements DependencyProvider {
         var dir = Files.createTempDirectory("cftlib");
         new ZipFile(f).extractAll(dir.toString());
         writeXuiEnvFiles(dir);
+        // Compose mounts it whether or not ExUI loads it, and would mount a directory in its place if it were missing.
+        XuiEnvironment.writeHearingsPreload(dir.resolve("xui/cftlib-hearings.js"));
         // The compose file names the emulator's config whether or not the servicebus profile is on, so always write
         // it. It only holds entities when the feature is on.
         ServiceBusConfig.write(dir.resolve("servicebus/Config.json"), System.getenv());

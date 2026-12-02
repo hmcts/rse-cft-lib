@@ -191,7 +191,7 @@ public class CivilCftlibBoot implements CFTLibBootConfigurer {
 }
 ```
 
-cftlib finds it with `ServiceLoader`, so list it in
+cftlib finds it with `ServiceLoader` on the application's and its tests' classpaths, so list it in
 `src/cftlib/resources/META-INF/services/uk.gov.hmcts.rse.ccd.lib.api.CFTLibBootConfigurer`:
 
 ```
@@ -717,10 +717,15 @@ Tests running in the cftlib JVM can use the Java API instead: `sendHmiListing`,
 A service that requests hearings declares itself with `addHearingsService` in a
 [`CFTLibBootConfigurer`](#configuring-cftlib-before-it-starts). Two things follow:
 
-- ExUI's hearings tab calls the service's hearings component in this JVM for cases in its
-  jurisdiction. cftlib adds the jurisdiction to `HEARINGS_JURISDICTIONS` and sets ExUI's
-  `services.hearings.<jurisdiction>.serviceApi`, through ExUI's variable where it has one (such as
-  `SERVICES_HEARINGS_COMPONENT_API_IAC` for IA) and through `NODE_CONFIG` otherwise.
+- ExUI shows the Hearings tab on the jurisdiction's cases, to users with the `hearing-viewer`,
+  `listed-hearing-viewer` or `hearing-manager` role, and its hearing journeys call the service's
+  hearings component in this JVM. ExUI shows the tab only for jurisdictions in a list compiled into
+  it, so cftlib loads a script into ExUI's node process that adds the jurisdiction to that list,
+  to `HEARINGS_JURISDICTIONS`, and to `services.hearings.<jurisdiction>.serviceApi`. It reads
+  ExUI's config files for the defaults and the variables' names, so a newer ExUI is followed. A
+  build that sets the hearings component itself, with `XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW`
+  or `RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_<X>`, keeps it, and cftlib warns that it wins
+  over the hearings service.
 - The Service Bus emulator gets a subscription to HMC's `hmc-to-cft` topic that receives the
   service's hearing updates, filtered by its HMCTS service ids as in an environment. It's named
   `hmc-to-<jurisdiction>-subscription` unless `withSubscription` names it, and it wins over a
@@ -730,7 +735,7 @@ A service that requests hearings declares itself with `addHearingsService` in a
 
 With `refData`, the runtime stands in for the reference data ExUI reads for case flags, case
 links and its hearing journeys: rd-commondata-api's lists of values and case flags,
-rd-location-ref-api's court venues and rd-judicial-api's judges. ExUI's URLs for them point at
+rd-location-ref-api's court venues and regions, and rd-judicial-api's judges. ExUI's URLs for them point at
 the runtime, unless the build sets them (`SERVICES_PRD_COMMONDATA_API`,
 `SERVICES_PRD_LOCATION_API`, `SERVICES_LOCATION_API`, `SERVICES_LOCATION_REF_API_URL`,
 `SERVICES_PRD_JUDICIAL_API` and `SERVICES_CASE_JUDICIAL_API`). `hmc` turns it on.
@@ -741,7 +746,7 @@ The service supplies the data with `CFTLib` in its `CFTLibConfigurer`:
 | --- | --- |
 | `setCommonDataList(serviceId, category, ListValue...)` | `GET /refdata/commondata/lov/categories/{category}`. A null service id gives the list every service without its own gets |
 | `setCaseFlags(serviceId, CaseFlag...)` | `GET /refdata/commondata/caseflags/service-id={id}` |
-| `addCourtVenues(CourtVenue...)` | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode |
+| `addCourtVenues(CourtVenue...)` | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode. `GET /refdata/location/regions` gives the regions the venues name |
 
 ```java
 lib.setCommonDataList("AAA7", "HearingType",
@@ -759,21 +764,28 @@ A list's order is the order the values are given in, and a value's children, suc
 type's sub-types, are given with `withChildren`. A flag's path, and whether it's a parent, follow
 from where it is in the tree. Each method also takes a JSON string, the body the real API returns,
 so a response saved from AAT, or a stub a service shares with its other environments, can be used
-as it is. JSON that isn't a response of that kind fails the call.
+as it is. JSON that isn't a response of that kind fails the call: case flags that are neither an
+array of flags nor `flags[0].FlagDetails`, a list that is neither rows nor `list_of_values`, or a
+venue without an `epimms_id`.
+
+A site has a venue for each of its court types, so a venue is the same venue as another when its
+ePIMMS id and court type are. A venue given in Java takes its ePIMMS id as its `court_venue_id`.
+When devtools restarts the application, what its `CFTLibConfigurer` gave before is forgotten as it
+runs again, so a list, flag or venue taken out of it goes.
 
 The data can also be files under `src/cftlib/refdata` (`RSE_LIB_REFDATA_DIR`), which are read on
 each request, so an edit applies without a restart. Each file is either the body the real API
 returns or the same rows as a JSON array. What's given with `CFTLib` replaces the files': a
-service's case flags replace its file, a list replaces the file's list of the same category for the
-same service, and a venue replaces the file's with the same `court_venue_id`. A venue given in Java
-takes its ePIMMS id as its `court_venue_id`.
+service's case flags replace its file, a list replaces the file's lists of the same categories,
+including its children's, for the same service, and a venue replaces the file's rows for the same
+site and court type. Every other row of `court-venues.json` is served.
 
 | File | Holds | Answers |
 | --- | --- | --- |
 | `lov/<category>.json` | Values of the category for any service, each naming it in `service_id`, or none for every service | `GET /refdata/commondata/lov/categories/{category}` |
 | `lov/<service id>/<category>.json` | Values of the category for the service, such as `lov/AAA7/HearingType.json` | The same |
 | `caseflags/<service id>.json` | The service's case flags | `GET /refdata/commondata/caseflags/service-id={id}` |
-| `court-venues.json` | Court venues | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode |
+| `court-venues.json` | Court venues | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode. The regions they name answer `GET /refdata/location/regions` |
 
 The lists of values are answered as rd-commondata-api answers them: a service's own values, or the
 values for every service if it has none, by `parentCategory`, `parentKey` and `key`, with

@@ -12,6 +12,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.EventListener;
+import uk.gov.hmcts.rse.ccd.lib.api.CFTLib;
 import uk.gov.hmcts.rse.ccd.lib.api.CFTLibConfigurer;
 
 // Injected into the classpath of the applications we start
@@ -55,13 +56,19 @@ public class LibAgent {
         // If this application defines any cftlib configs then execute them once fully booted up.
         ControlPlane.appReady(serviceName);
         List<CFTLibConfigurer> configurers = configurerProvider.orderedStream().toList();
-        for (CFTLibConfigurer configurer : configurers) {
-            configurer.configure(ControlPlane.getApi());
+        if (!configurers.isEmpty()) {
+            var api = ControlPlane.getApi();
+            ControlPlane.configure(serviceName, () -> configurers.forEach(configurer -> configure(configurer, api)));
         }
         if (!configurers.isEmpty() && dumpDefinitions) {
             ControlPlane.getApi().dumpDefinitionSnapshots();
             // This is a one off build-time operation to capture static definition snapshots.
             ControlPlane.shutdown(0);
         }
+    }
+
+    @SneakyThrows
+    private static void configure(CFTLibConfigurer configurer, CFTLib api) {
+        configurer.configure(api);
     }
 }

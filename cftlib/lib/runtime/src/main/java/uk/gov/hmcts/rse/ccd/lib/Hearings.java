@@ -104,7 +104,18 @@ public class Hearings {
         return thread;
     });
     private static volatile boolean autoRespond = Boolean.parseBoolean(System.getenv(AUTO_RESPOND));
+    // The application whose configurer set autoRespond, which goes back to the environment's when it configures again.
+    private static volatile String autoRespondApp;
     private static volatile Hearings instance;
+
+    static {
+        ControlPlane.onConfigure(app -> {
+            if (app.equals(autoRespondApp)) {
+                autoRespond(Boolean.parseBoolean(System.getenv(AUTO_RESPOND)));
+                autoRespondApp = null;
+            }
+        });
+    }
 
     private final CFTLibApiImpl api;
     private final HttpClient http = HttpClient.newHttpClient();
@@ -218,6 +229,7 @@ public class Hearings {
 
     public static void autoRespond(boolean enabled) {
         autoRespond = enabled;
+        autoRespondApp = ControlPlane.configuringApp();
     }
 
     List<String> hmiRequests(String hearingId) {

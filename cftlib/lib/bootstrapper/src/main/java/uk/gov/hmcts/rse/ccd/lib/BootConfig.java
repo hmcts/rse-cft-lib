@@ -22,6 +22,9 @@ import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
  */
 public final class BootConfig implements CFTLibBoot {
     static final String SERVICE_FILE = "META-INF/services/" + CFTLibBootConfigurer.class.getName();
+    // The manifests CftLibPlugin writes for the build's application and its cftlibTest suite. The others are the CFT
+    // services', which have no configurers, so their jars aren't searched.
+    static final Set<String> APPLICATION_MANIFESTS = Set.of("hostApplication", "libTest");
 
     private static volatile BootConfig current = new BootConfig();
 
@@ -39,8 +42,8 @@ public final class BootConfig implements CFTLibBoot {
     }
 
     /**
-     * Run the boot configurers listed in the applications' manifests, skipping the runtime's, which is the first. A
-     * configurer on several classpaths, such as the application's and its tests', runs once.
+     * Run the boot configurers on the classpaths of the build's application and its tests. A configurer on both runs
+     * once.
      */
     @SneakyThrows
     static BootConfig load(List<String> manifests, Set<String> features) {
@@ -48,7 +51,10 @@ public final class BootConfig implements CFTLibBoot {
         var ran = new LinkedHashSet<String>();
         var thread = Thread.currentThread();
         var contextLoader = thread.getContextClassLoader();
-        for (var manifest : manifests.subList(1, manifests.size())) {
+        for (var manifest : manifests) {
+            if (!APPLICATION_MANIFESTS.contains(new File(manifest).getName())) {
+                continue;
+            }
             // Closed once its configurers have run, so it doesn't hold the application's jars open.
             try (var loader = new URLClassLoader(new File(manifest).getName() + "-boot",
                 LibRunner.classpath(manifest), ClassLoader.getSystemClassLoader())) {

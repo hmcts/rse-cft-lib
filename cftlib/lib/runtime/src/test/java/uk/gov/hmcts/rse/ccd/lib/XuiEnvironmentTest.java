@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -345,37 +344,85 @@ class XuiEnvironmentTest {
     }
 
     @Test
-    void manageCasesCallsEachHearingsServicesComponentInThisJvm() {
-        var boot = new BootConfig();
-        boot.addHearingsService(HearingsService.of("civil", 4000, "AAA7"));
-        BootConfig.set(boot);
+    void manageCasesGivesExUiTheHearingsServicesAndTheScriptThatReadsThem() {
         var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc");
-        try {
+        withHearingsServices(() -> {
             assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.DOCKER, 3000))
-                .containsEntry("SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://host.docker.internal:4000")
-                .containsEntry("HEARINGS_JURISDICTIONS", "SSCS,PRIVATELAW,CIVIL,IA");
+                .containsEntry("CFTLIB_HEARINGS_SERVICES",
+                    "[{\"jurisdiction\":\"CIVIL\",\"serviceApi\":\"http://host.docker.internal:4000\"}]")
+                .containsEntry("NODE_OPTIONS", "--require \"/opt/cftlib/cftlib-hearings.js\"")
+                .doesNotContainKeys("HEARINGS_JURISDICTIONS", "NODE_CONFIG");
             assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
-                .containsEntry("SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://localhost:4000");
-        } finally {
-            BootConfig.set(new BootConfig());
-        }
+                .containsEntry("CFTLIB_HEARINGS_SERVICES",
+                    "[{\"jurisdiction\":\"CIVIL\",\"serviceApi\":\"http://localhost:4000\"}]")
+                .containsEntry("NODE_OPTIONS", "--require \"" + XuiEnvironment.hostHearingsPreload() + "\"");
+        }, HearingsService.of("civil", 4000, "AAA7"));
     }
 
     @Test
-    void namesAHearingsComponentAsExUiReadsIt() {
-        var env = XuiEnvironment.hearingsServices(List.of(
-            HearingsService.of("IA", 4001, "BFA1"),
-            HearingsService.of("EMPLOYMENT", 4002, "BHA1"),
-            HearingsService.of("DIVORCE", 4003, "ABA1"),
-            HearingsService.of("ST_CIC", 4004, "BBA2")), "http://localhost");
+    void manageCasesLoadsNoScriptWithoutHearingsServicesOrTheHmcFeature() {
+        assertThat(XuiEnvironment.manageCases(Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc"),
+            XuiEnvironment.Network.DOCKER, 3000)).doesNotContainKeys("NODE_OPTIONS", "CFTLIB_HEARINGS_SERVICES");
+        withHearingsServices(() -> assertThat(XuiEnvironment.manageCases(Map.of("RSE_LIB_AUTH-MODE", "localAuth"),
+                XuiEnvironment.Network.DOCKER, 3000)).doesNotContainKeys("NODE_OPTIONS", "CFTLIB_HEARINGS_SERVICES"),
+            HearingsService.of("civil", 4000, "AAA7"));
+    }
 
-        assertThat(env)
-            .containsEntry("SERVICES_HEARINGS_COMPONENT_API_IAC", "http://localhost:4001")
-            .containsEntry("SERVICES_HEARINGS_COMPONENT_API_ET", "http://localhost:4002")
-            .containsEntry("HEARINGS_JURISDICTIONS", "SSCS,PRIVATELAW,CIVIL,IA,EMPLOYMENT,DIVORCE,ST_CIC")
-            .containsEntry("NODE_CONFIG", "{\"services\":{\"hearings\":{\"divorce\":{\"serviceApi\":"
-                + "\"http://localhost:4003\"},\"st_cic\":{\"serviceApi\":\"http://localhost:4004\"}}}}");
-        assertThat(XuiEnvironment.hearingsServices(List.of(), "http://localhost")).isEmpty();
+    @Test
+    void privateLawHearingsServiceReplacesOnlyCftlibsDefault() {
+        var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc");
+        var explicit = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc",
+            "XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW", "http://fis");
+        withHearingsServices(() -> {
+            assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.DOCKER, 3000))
+                .doesNotContainKey("SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW");
+            // The script leaves a variable that is set alone, so the build's setting wins.
+            assertThat(XuiEnvironment.manageCases(explicit, XuiEnvironment.Network.DOCKER, 3000))
+                .containsEntry("SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW", "http://fis");
+        }, HearingsService.of("PRIVATELAW", 4001, "ABA5"));
+    }
+
+    @Test
+    void namesTheHearingsComponentSettingsThatWinOverAHearingsService() {
+        var source = Map.of("XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW", "http://fis",
+            "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://civil",
+            "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_IAC", "",
+            "XUI_SERVICES_HMC_HEARINGS_COMPONENT_API", "http://hmc");
+
+        assertThat(XuiEnvironment.hearingsComponentSettings(source)).containsExactly(
+            "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_CIVIL", "XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW");
+    }
+
+    @Test
+    void keepsTheBuildsOwnNodeOptionsWithTheHearingsScript() {
+        var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc",
+            "RSE_LIB_XUI_ENV_NODE_OPTIONS", "--max-old-space-size=4096");
+        withHearingsServices(() -> assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.DOCKER, 3000))
+                .containsEntry("NODE_OPTIONS",
+                    "--require \"/opt/cftlib/cftlib-hearings.js\" --max-old-space-size=4096"),
+            HearingsService.of("civil", 4000, "AAA7"));
+    }
+
+    @Test
+    void writesTheHearingsScript(@TempDir Path dir) throws Exception {
+        var file = dir.resolve("xui/cftlib-hearings.js");
+
+        XuiEnvironment.writeHearingsPreload(file);
+
+        assertThat(Files.readString(file)).contains("CFTLIB_HEARINGS_SERVICES", "/external/configuration-ui");
+    }
+
+    private static void withHearingsServices(Runnable test, HearingsService... services) {
+        var boot = new BootConfig();
+        for (var service : services) {
+            boot.addHearingsService(service);
+        }
+        BootConfig.set(boot);
+        try {
+            test.run();
+        } finally {
+            BootConfig.set(new BootConfig());
+        }
     }
 
     @Test

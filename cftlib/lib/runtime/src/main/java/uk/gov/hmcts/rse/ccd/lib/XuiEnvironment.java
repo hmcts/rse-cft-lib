@@ -1,12 +1,18 @@
 package uk.gov.hmcts.rse.ccd.lib;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
 
@@ -19,16 +25,13 @@ import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
  * interpolation source falls back to the default.
  */
 final class XuiEnvironment {
-    // ExUI's default HEARINGS_JURISDICTIONS, which a hearings service's jurisdiction is added to.
-    static final String HEARINGS_JURISDICTIONS = "SSCS,PRIVATELAW,CIVIL,IA";
-    // The variables ExUI reads a hearings component from, by the services.hearings key it sets.
-    private static final Map<String, String> HEARINGS_COMPONENT_VARIABLES = Map.of(
-        "sscs", "SERVICES_HEARINGS_COMPONENT_API_SSCS",
-        "privatelaw", "SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW",
-        "civil", "SERVICES_HEARINGS_COMPONENT_API_CIVIL",
-        "ia", "SERVICES_HEARINGS_COMPONENT_API_IAC",
-        "employment", "SERVICES_HEARINGS_COMPONENT_API_ET",
-        "pcs", "SERVICES_HEARINGS_COMPONENT_API_PCS");
+    // The script ExUI loads to show the hearings services' jurisdictions, in the runtime's resources.
+    static final String HEARINGS_PRELOAD = "/xui/cftlib-hearings.js";
+    // Where compose mounts it in the ExUI container.
+    static final String CONTAINER_HEARINGS_PRELOAD = "/opt/cftlib/cftlib-hearings.js";
+    // Where a build sets the hearings component ExUI calls for a jurisdiction, in place of a hearings service's.
+    private static final List<String> HEARINGS_COMPONENT_SETTINGS = List.of("XUI_SERVICES_HEARINGS_COMPONENT_API_",
+        "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_");
 
 
     static final String XUI_ENV_PREFIX = "RSE_LIB_XUI_ENV_";
@@ -158,48 +161,83 @@ final class XuiEnvironment {
         env.put("SERVICES_JUDICIAL_BOOKING_API_PATH", value(source, "SERVICES_JUDICIAL_BOOKING_API_PATH",
             "http://am-judicial-booking-service-aat.service.core-compute-aat.internal"));
 
-        if ("localAuth".equals(source.get("RSE_LIB_AUTH-MODE")) && Features.enabled(source, "hmc")) {
-            env.putAll(hearingsServices(BootConfig.get().hearingsServices(), jvm));
+        var services = "localAuth".equals(source.get("RSE_LIB_AUTH-MODE")) && Features.enabled(source, "hmc")
+            ? BootConfig.get().hearingsServices() : List.<HearingsService>of();
+        if (!services.isEmpty()) {
+            if (services.stream().anyMatch(service -> service.jurisdiction().equalsIgnoreCase("PRIVATELAW"))
+                && value(source, "XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW", null) == null) {
+                // Only cftlib's default, which the PRIVATELAW hearings service replaces.
+                env.remove("SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW");
+            }
+            hearingsComponentSettings(rawSource).forEach(setting -> System.out.println("**** Cftlib: " + setting
+                + " is set, so ExUI calls it for its jurisdiction's hearings in place of a HearingsService a "
+                + "CFTLibBootConfigurer gave for that jurisdiction. Remove it if you meant the HearingsService."));
+            env.putAll(hearingsServices(services, jvm, hearingsPreload(network)));
         }
-        env.putAll(overrides(rawSource));
+        var overrides = overrides(rawSource);
+        if (env.containsKey("NODE_OPTIONS") && overrides.containsKey("NODE_OPTIONS")) {
+            overrides.put("NODE_OPTIONS", env.get("NODE_OPTIONS") + " " + overrides.get("NODE_OPTIONS"));
+        }
+        env.putAll(overrides);
         return forNetwork(env, network);
     }
 
     /**
-     * Where the hearings tab finds each hearings service's hearings component, in this JVM, for a case in the service's
-     * jurisdiction. ExUI reads it from services.hearings.{jurisdiction in lower case}.serviceApi, for a jurisdiction
-     * listed in HEARINGS_JURISDICTIONS. Only some jurisdictions have a variable for it, and not always named after the
-     * jurisdiction, so the others are set with NODE_CONFIG, which ExUI's config library reads too.
+     * What ExUI needs to show each hearings service's hearings, in this JVM, for a case in its jurisdiction: the
+     * services, and the script that reads them as ExUI starts. ExUI shows the Hearings tab only for the jurisdictions
+     * in a list compiled into it, and reads the hearings component from services.hearings.{jurisdiction}.serviceApi
+     * only for a jurisdiction in HEARINGS_JURISDICTIONS, so the script adds to both, using ExUI's own config files for
+     * the defaults and the variables' names. See {@code xui/cftlib-hearings.js}.
      */
-    static Map<String, String> hearingsServices(List<HearingsService> services, String jvm) {
+    static Map<String, String> hearingsServices(List<HearingsService> services, String jvm, String preload) {
         var env = new LinkedHashMap<String, String>();
         if (services.isEmpty()) {
             return env;
         }
-        var jurisdictions = new LinkedHashSet<>(List.of(HEARINGS_JURISDICTIONS.split(",")));
-        var config = new JsonObject();
+        var json = new JsonArray();
         for (var service : services) {
-            var jurisdiction = service.jurisdiction().toUpperCase(Locale.ROOT);
-            jurisdictions.add(jurisdiction);
-            var url = jvm + ":" + service.port();
-            var variable = HEARINGS_COMPONENT_VARIABLES.get(jurisdiction.toLowerCase(Locale.ROOT));
-            if (variable != null) {
-                env.put(variable, url);
-            } else {
-                var serviceApi = new JsonObject();
-                serviceApi.addProperty("serviceApi", url);
-                config.add(jurisdiction.toLowerCase(Locale.ROOT), serviceApi);
-            }
+            var item = new JsonObject();
+            item.addProperty("jurisdiction", service.jurisdiction().toUpperCase(Locale.ROOT));
+            item.addProperty("serviceApi", jvm + ":" + service.port());
+            json.add(item);
         }
-        env.put("HEARINGS_JURISDICTIONS", String.join(",", jurisdictions));
-        if (!config.isEmpty()) {
-            var hearings = new JsonObject();
-            hearings.add("hearings", config);
-            var root = new JsonObject();
-            root.add("services", hearings);
-            env.put("NODE_CONFIG", root.toString());
-        }
+        env.put("CFTLIB_HEARINGS_SERVICES", json.toString());
+        env.put("NODE_OPTIONS", "--require \"" + preload + "\"");
         return env;
+    }
+
+    /**
+     * Where the ExUI on a network loads the hearings script from: mounted in the container, or written beside cftlib's
+     * other files on the host.
+     */
+    static String hearingsPreload(Network network) {
+        return network == Network.DOCKER ? CONTAINER_HEARINGS_PRELOAD : hostHearingsPreload().toString();
+    }
+
+    static Path hostHearingsPreload() {
+        return Path.of(System.getProperty("java.io.tmpdir"), "cftlib", "cftlib-hearings.js");
+    }
+
+    /**
+     * Writes the hearings script, which ExUI loads only when a build declares hearings services.
+     */
+    static void writeHearingsPreload(Path file) {
+        try (var script = Objects.requireNonNull(XuiEnvironment.class.getResourceAsStream(HEARINGS_PRELOAD))) {
+            Files.createDirectories(file.getParent());
+            Files.copy(script, file, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    // The settings a build has given for a jurisdiction's hearings component, which win over a hearings service's.
+    static List<String> hearingsComponentSettings(Map<String, String> source) {
+        return source.entrySet().stream()
+            .filter(entry -> entry.getValue() != null && !entry.getValue().isBlank())
+            .map(Map.Entry::getKey)
+            .filter(key -> HEARINGS_COMPONENT_SETTINGS.stream().anyMatch(key::startsWith))
+            .sorted()
+            .toList();
     }
 
     /**

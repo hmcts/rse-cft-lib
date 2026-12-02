@@ -361,6 +361,9 @@ public class Xui implements ManagedDependency {
 
     private void launch(Path checkout, String node, Map<String, String> source, int port) throws Exception {
         var computed = app.environment(source, XuiEnvironment.Network.HOST, port);
+        if (computed.containsKey("CFTLIB_HEARINGS_SERVICES")) {
+            XuiEnvironment.writeHearingsPreload(XuiEnvironment.hostHearingsPreload());
+        }
         var builder = new ProcessBuilder(XuiCommands.startCommand(node, app))
             .directory(checkout.toFile())
             .redirectErrorStream(true)
