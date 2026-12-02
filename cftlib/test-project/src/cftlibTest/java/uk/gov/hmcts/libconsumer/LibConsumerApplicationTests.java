@@ -391,16 +391,20 @@ class LibConsumerApplicationTests extends CftlibTest {
         // The refData feature points ExUI's reference data at the runtime, on the S2S port this project sets.
         assertThat(env.contains("SERVICES_PRD_COMMONDATA_API=http://host.docker.internal:7431"), is(true));
         // CftlibBoot's hearings service: the hearings tab calls this application for NFD's hearings. ExUI has no
-        // variable of its own for DIVORCE, so this asks its config what it resolved, from the image's config files.
-        var hearings = docker("exec", containerId, "node", "-e", "const c = require('config');"
-            + " console.log(c.get('services.hearings.hearingsJurisdictions').split(',').includes('DIVORCE'),"
-            + " c.get('services.hearings.divorce.serviceApi'))");
+        // variable of its own for DIVORCE, so it goes in NODE_CONFIG. A node started in the container loads the
+        // hearings script through NODE_OPTIONS as ExUI's does, and reads the image's config files as it does. ExUI's
+        // image keeps no config library of its own to ask, as its server bundles it.
+        var hearings = docker("exec", containerId, "node", "-e", "const e = process.env;"
+            + " console.log(e.HEARINGS_JURISDICTIONS.split(',').includes('DIVORCE'),"
+            + " JSON.parse(e.NODE_CONFIG).services.hearings.divorce.serviceApi)");
         assertThat(hearings.trim(), is("true http://host.docker.internal:4013"));
     }
 
 
     @Test
     void exUiShowsTheHearingsTabForTheHearingsServicesJurisdiction() {
+        assumeTrue(!"off".equalsIgnoreCase(System.getenv().getOrDefault("RSE_LIB_XUI", "docker")),
+            "XUI is not running");
         // ExUI's browser code shows the Hearings tab for the jurisdictions its server lists here, which it compiles in.
         var configuration = await()
             .timeout(Duration.ofMinutes(3))
