@@ -2,9 +2,13 @@ package uk.gov.hmcts.rse.ccd.lib;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -29,9 +33,10 @@ final class XuiEnvironment {
     static final String HEARINGS_PRELOAD = "/xui/cftlib-hearings.js";
     // Where compose mounts it in the ExUI container.
     static final String CONTAINER_HEARINGS_PRELOAD = "/opt/cftlib/cftlib-hearings.js";
-    // Where a build sets the hearings component ExUI calls for a jurisdiction, in place of a hearings service's.
-    private static final List<String> HEARINGS_COMPONENT_SETTINGS = List.of("XUI_SERVICES_HEARINGS_COMPONENT_API_",
-        "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_");
+    // Where a build sets the hearings component ExUI calls for a jurisdiction, in place of a hearings service's: any
+    // variable passed to ExUI as it is, and the one cftlib passes on itself.
+    private static final String HEARINGS_COMPONENT_OVERRIDE = "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_";
+    private static final String PRIVATELAW_HEARINGS_COMPONENT = "XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW";
 
 
     static final String XUI_ENV_PREFIX = "RSE_LIB_XUI_ENV_";
@@ -165,13 +170,14 @@ final class XuiEnvironment {
             ? BootConfig.get().hearingsServices() : List.<HearingsService>of();
         if (!services.isEmpty()) {
             if (services.stream().anyMatch(service -> service.jurisdiction().equalsIgnoreCase("PRIVATELAW"))
-                && value(source, "XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW", null) == null) {
+                && value(source, PRIVATELAW_HEARINGS_COMPONENT, null) == null) {
                 // Only cftlib's default, which the PRIVATELAW hearings service replaces.
                 env.remove("SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW");
             }
-            hearingsComponentSettings(rawSource).forEach(setting -> System.out.println("**** Cftlib: " + setting
-                + " is set, so ExUI calls it for its jurisdiction's hearings in place of a HearingsService a "
-                + "CFTLibBootConfigurer gave for that jurisdiction. Remove it if you meant the HearingsService."));
+            hearingsComponentSettings(rawSource, services).forEach(setting -> System.out.println("**** Cftlib: "
+                + setting + " is set. Where it is the hearings component ExUI reads for a jurisdiction a "
+                + "CFTLibBootConfigurer gave a HearingsService for, ExUI calls it in place of that service, and says "
+                + "so in its log. Remove it if you meant the HearingsService."));
             env.putAll(hearingsServices(services, jvm, hearingsPreload(network)));
         }
         var overrides = overrides(rawSource);
@@ -202,7 +208,8 @@ final class XuiEnvironment {
             json.add(item);
         }
         env.put("CFTLIB_HEARINGS_SERVICES", json.toString());
-        env.put("NODE_OPTIONS", "--require \"" + preload + "\"");
+        // Node reads a backslash in NODE_OPTIONS as an escape, and takes a Windows path with forward slashes.
+        env.put("NODE_OPTIONS", "--require \"" + preload.replace('\\', '/') + "\"");
         return env;
     }
 
@@ -214,28 +221,52 @@ final class XuiEnvironment {
         return network == Network.DOCKER ? CONTAINER_HEARINGS_PRELOAD : hostHearingsPreload().toString();
     }
 
+    // Named for its content, so builds on other cftlib versions sharing the temporary directory don't change the
+    // script under one another's ExUI.
     static Path hostHearingsPreload() {
-        return Path.of(System.getProperty("java.io.tmpdir"), "cftlib", "cftlib-hearings.js");
+        try (var script = Objects.requireNonNull(XuiEnvironment.class.getResourceAsStream(HEARINGS_PRELOAD))) {
+            var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(script.readAllBytes()));
+            return Path.of(System.getProperty("java.io.tmpdir"), "cftlib",
+                "cftlib-hearings-" + hash.substring(0, 12) + ".js");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**
-     * Writes the hearings script, which ExUI loads only when a build declares hearings services.
+     * Writes the hearings script, which ExUI loads only when a build declares hearings services. It is written beside
+     * the file and moved into place, so a node process starting meanwhile never reads part of it.
      */
     static void writeHearingsPreload(Path file) {
         try (var script = Objects.requireNonNull(XuiEnvironment.class.getResourceAsStream(HEARINGS_PRELOAD))) {
             Files.createDirectories(file.getParent());
-            Files.copy(script, file, StandardCopyOption.REPLACE_EXISTING);
+            var written = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
+            try {
+                Files.copy(script, written, StandardCopyOption.REPLACE_EXISTING);
+                try {
+                    Files.move(written, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(written, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(written);
+            }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
     }
 
-    // The settings a build has given for a jurisdiction's hearings component, which win over a hearings service's.
-    static List<String> hearingsComponentSettings(Map<String, String> source) {
+    // The settings a build has given that ExUI reads as a jurisdiction's hearings component, which win over a hearings
+    // service's for that jurisdiction: those passed to ExUI as they are, and PRIVATELAW's, which cftlib passes on.
+    static List<String> hearingsComponentSettings(Map<String, String> source, List<HearingsService> services) {
+        var privateLaw = services.stream().anyMatch(service -> service.jurisdiction().equalsIgnoreCase("PRIVATELAW"));
         return source.entrySet().stream()
             .filter(entry -> entry.getValue() != null && !entry.getValue().isBlank())
             .map(Map.Entry::getKey)
-            .filter(key -> HEARINGS_COMPONENT_SETTINGS.stream().anyMatch(key::startsWith))
+            .filter(key -> key.startsWith(HEARINGS_COMPONENT_OVERRIDE)
+                || privateLaw && key.equals(PRIVATELAW_HEARINGS_COMPONENT))
             .sorted()
             .toList();
     }

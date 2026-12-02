@@ -19,6 +19,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -124,6 +125,12 @@ public class RefData {
                 + "with a list_of_values array, as rd-commondata-api gives it");
         }
         requireObjects(rows, what + "'s rows");
+        for (var row : rows) {
+            if (row.hasNonNull("category_key") && !row.get("category_key").asText().equals(category)) {
+                throw new IllegalArgumentException(what + " given to cftlib has a row of the "
+                    + row.get("category_key").asText() + " list. Give each category's list on its own: " + row);
+            }
+        }
         synchronized (RefData.class) {
             setList(serviceId, category, rows);
         }
@@ -292,7 +299,7 @@ public class RefData {
 
     /**
      * Regions, as rd-location-ref-api's GET /refdata/location/regions answers them: those the venues name, all of them
-     * for regionId=ALL, or those with the id or description asked for.
+     * for regionId=ALL or with neither parameter, or those with the ids or descriptions asked for.
      */
     public List<ObjectNode> regions(String regionId, String region) {
         var regions = new LinkedHashMap<String, ObjectNode>();
@@ -352,14 +359,16 @@ public class RefData {
     }
 
     private List<Row> lovTable() {
-        var directory = root.resolve("lov");
         var rows = new ArrayList<Row>();
         for (var list : configuredLists()) {
             flatten(list.rows(), list.category(), list.serviceId(), rows);
         }
-        // The lists given replace the files' lists of the same service and category, including their children's.
+        // The lists given replace the files' lists of the same service and category, including their children's, even
+        // when a list given is empty.
         var configured = new HashSet<String>();
+        configuredLists().forEach(list -> configured.add(listKey(list.serviceId(), list.category())));
         rows.forEach(row -> configured.add(listKey(emptyToNull(row.serviceId()), text(row, "category_key"))));
+        var directory = root.resolve("lov");
         if (!Files.isDirectory(directory)) {
             return rows;
         }
@@ -653,9 +662,9 @@ public class RefData {
 
     private static JsonNode parse(String json, String what) {
         try {
-            return MAPPER.readTree(json);
+            return MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(json);
         } catch (IOException e) {
-            throw new IllegalArgumentException("Not JSON: " + what + " given to cftlib", e);
+            throw new IllegalArgumentException("Not one JSON value: " + what + " given to cftlib", e);
         }
     }
 

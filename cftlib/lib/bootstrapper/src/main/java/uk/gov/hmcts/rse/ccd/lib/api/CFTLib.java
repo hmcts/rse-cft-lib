@@ -34,7 +34,7 @@ public interface CFTLib {
      * With the refData feature, one of rd-commondata-api's lists of values, such as HearingType, in the order ExUI
      * shows it. The stand-in serves it from GET /refdata/commondata/lov/categories/{category}. It replaces the list of
      * the category given for the service before, and the service's lists under RSE_LIB_REFDATA_DIR of its category
-     * and of its values' children's categories.
+     * and of its values' children's categories. No values replace them with an empty list.
      *
      * @param serviceId the HMCTS service id, such as AAA7, or null for the list every service without its own gets
      * @param category  rd-commondata-api's category id, such as HearingType
@@ -46,7 +46,8 @@ public interface CFTLib {
      * /refdata/commondata/lov/categories/{category} returns it: {@code {"list_of_values": [...]}}, or the array. A
      * response saved from AAT, or from stubs the service shares with its other environments, works as it is.
      *
-     * @throws IllegalArgumentException if it isn't JSON, or isn't rows of JSON objects in either form
+     * @throws IllegalArgumentException if it isn't one JSON value, isn't rows of JSON objects in either form, or has
+     *     a row whose category_key isn't the category
      */
     void setCommonDataList(String serviceId, String category, String json);
 

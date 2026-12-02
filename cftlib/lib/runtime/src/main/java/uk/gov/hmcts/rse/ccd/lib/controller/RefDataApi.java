@@ -64,9 +64,18 @@ public class RefDataApi {
     }
 
     @GetMapping(value = "/refdata/location/regions", produces = MediaType.APPLICATION_JSON_VALUE)
-    public List<ObjectNode> regions(@RequestParam(value = "regionId", required = false) String regionId,
-                                    @RequestParam(value = "region", required = false) String region) {
-        return refData.regions(regionId, region);
+    public ResponseEntity<List<ObjectNode>> regions(
+        @RequestParam(value = "regionId", required = false) String regionId,
+        @RequestParam(value = "region", required = false) String region) {
+        // As rd-location-ref-api answers: one parameter at most, and not found when none match those asked for.
+        var byId = regionId != null && !regionId.isBlank();
+        var byDescription = region != null && !region.isBlank();
+        if (byId && byDescription) {
+            return ResponseEntity.badRequest().build();
+        }
+        var regions = refData.regions(regionId, region);
+        return regions.isEmpty() && (byId || byDescription)
+            ? ResponseEntity.notFound().build() : ResponseEntity.ok(regions);
     }
 
     @PostMapping(value = "/refdata/judicial/users", produces = MediaType.APPLICATION_JSON_VALUE)

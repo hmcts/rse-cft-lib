@@ -6,7 +6,8 @@
 // copies of them in cftlib, so a newer ExUI image's defaults are still followed:
 //  - the jurisdiction in HEARINGS_JURISDICTIONS, added to the list ExUI's config gives;
 //  - services.hearings.<jurisdiction>.serviceApi, through the variable ExUI's custom-environment-variables.json names
-//    for it, or NODE_CONFIG for a jurisdiction it names none for. A variable that is already set wins;
+//    for it, or NODE_CONFIG for a jurisdiction it names none for. A value the build already set, in that variable or
+//    in NODE_CONFIG, wins;
 //  - the jurisdiction in hearingJurisdictionConfig, which /external/configuration-ui gives the browser and which
 //    decides whether the Hearings tab shows. ExUI builds it from a list compiled into its server, so this adds to the
 //    response.
@@ -56,47 +57,75 @@ function customVariable(keys) {
   return typeof variable === 'string' ? variable : variable && variable.__name;
 }
 
+function setIn(object, keys, value) {
+  const last = keys[keys.length - 1];
+  const parent = keys.slice(0, -1).reduce((o, key) => {
+    if (!o[key] || typeof o[key] !== 'object') {
+      o[key] = {};
+    }
+    return o[key];
+  }, object);
+  parent[last] = value;
+}
+
+function ignored(setting, value, service) {
+  if (value !== service.serviceApi) {
+    warn(setting + ' is set to ' + value + ', so ExUI calls that for ' + service.jurisdiction
+      + "'s hearings, not the hearings service at " + service.serviceApi + '.');
+  }
+}
+
+// The config library gives NODE_CONFIG precedence over the variables, so a value the build put there is kept, and
+// the jurisdictions are added where ExUI will read them.
 function configureEnvironment() {
-  const jurisdictionsVariable = customVariable(['services', 'hearings', 'hearingsJurisdictions'])
-    || 'HEARINGS_JURISDICTIONS';
-  const current = process.env[jurisdictionsVariable]
-    || configured(['services', 'hearings', 'hearingsJurisdictions']) || '';
-  const jurisdictions = current.split(',').map((j) => j.trim()).filter((j) => j);
   let nodeConfig = {};
+  let nodeConfigValid = true;
   try {
     nodeConfig = JSON.parse(process.env.NODE_CONFIG || '{}');
   } catch (e) {
-    warn('NODE_CONFIG is not JSON, so it is replaced: ' + e.message);
+    nodeConfigValid = false;
+    warn('NODE_CONFIG is not JSON, so the hearings services are added only through variables: ' + e.message);
   }
+  const jurisdictionsKeys = ['services', 'hearings', 'hearingsJurisdictions'];
+  const jurisdictionsVariable = customVariable(jurisdictionsKeys) || 'HEARINGS_JURISDICTIONS';
+  const inNodeConfig = typeof lookup(nodeConfig, jurisdictionsKeys) === 'string';
+  const current = (inNodeConfig ? lookup(nodeConfig, jurisdictionsKeys) : process.env[jurisdictionsVariable])
+    || configured(jurisdictionsKeys) || '';
+  const jurisdictions = current.split(',').map((j) => j.trim()).filter((j) => j);
   let configChanged = false;
   for (const service of services) {
     if (!jurisdictions.includes(service.jurisdiction)) {
       jurisdictions.push(service.jurisdiction);
     }
-    const key = service.jurisdiction.toLowerCase();
-    const variable = customVariable(['services', 'hearings', key, 'serviceApi']);
-    if (variable && process.env[variable]) {
-      if (process.env[variable] !== service.serviceApi) {
-        warn(variable + ' is set to ' + process.env[variable] + ', so ExUI calls that for ' + service.jurisdiction
-          + "'s hearings, not the hearings service at " + service.serviceApi + '.');
-      }
+    const keys = ['services', 'hearings', service.jurisdiction.toLowerCase(), 'serviceApi'];
+    const variable = customVariable(keys);
+    if (lookup(nodeConfig, keys)) {
+      ignored('NODE_CONFIG\'s ' + keys.join('.'), lookup(nodeConfig, keys), service);
+    } else if (variable && process.env[variable]) {
+      ignored(variable, process.env[variable], service);
     } else if (variable) {
       process.env[variable] = service.serviceApi;
-    } else {
-      nodeConfig.services = nodeConfig.services || {};
-      nodeConfig.services.hearings = nodeConfig.services.hearings || {};
-      nodeConfig.services.hearings[key] = Object.assign({}, nodeConfig.services.hearings[key],
-        { serviceApi: service.serviceApi });
+    } else if (nodeConfigValid) {
+      setIn(nodeConfig, keys, service.serviceApi);
       configChanged = true;
+    } else {
+      warn('ExUI has no variable for ' + service.jurisdiction + "'s hearings component, so it can't be given.");
     }
   }
-  process.env[jurisdictionsVariable] = jurisdictions.join(',');
+  if (inNodeConfig) {
+    setIn(nodeConfig, jurisdictionsKeys, jurisdictions.join(','));
+    configChanged = true;
+  } else {
+    process.env[jurisdictionsVariable] = jurisdictions.join(',');
+  }
   if (configChanged) {
     process.env.NODE_CONFIG = JSON.stringify(nodeConfig);
   }
 }
 
-// Adds each service's jurisdiction, for any case type, to the jurisdictions ExUI shows the Hearings tab for.
+// Adds each service's jurisdiction, for any case type, to the jurisdictions ExUI shows the Hearings tab for. ExUI
+// shows it when any entry for the case's jurisdiction matches its case type, so a jurisdiction ExUI already lists for
+// some case types, as it does CIVIL, gets an entry of its own for the rest.
 function addJurisdictions(configuration) {
   const config = configuration && configuration.hearingJurisdictionConfig;
   if (!config || typeof config.hearingJurisdictions !== 'object' || config.hearingJurisdictions === null) {
@@ -111,7 +140,8 @@ function addJurisdictions(configuration) {
       continue;
     }
     for (const service of services) {
-      if (!variations.some((variation) => variation && variation.jurisdiction === service.jurisdiction)) {
+      if (!variations.some((variation) => variation && variation.jurisdiction === service.jurisdiction
+        && Array.isArray(variation.includeCaseTypes) && variation.includeCaseTypes.includes('.+'))) {
         variations.push({ jurisdiction: service.jurisdiction, includeCaseTypes: ['.+'] });
       }
     }
@@ -132,7 +162,12 @@ function rewriteConfigurationUi(req, res) {
   const end = res.end;
   const writeHead = res.writeHead;
   let head = null;
+  let ended = false;
   res.writeHead = function (...args) {
+    // Once the body is complete, as when end sends the headers itself because nothing has yet.
+    if (ended) {
+      return writeHead.apply(this, args);
+    }
     head = args;
     return this;
   };
@@ -171,6 +206,7 @@ function rewriteConfigurationUi(req, res) {
         warn('could not add the hearings services to ' + CONFIGURATION_UI + ': ' + e.message);
       }
     }
+    ended = true;
     if (!res.headersSent) {
       res.setHeader('Content-Length', body.length);
     }

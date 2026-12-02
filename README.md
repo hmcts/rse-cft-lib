@@ -719,17 +719,21 @@ A service that requests hearings declares itself with `addHearingsService` in a
 
 - ExUI shows the Hearings tab on the jurisdiction's cases, to users with the `hearing-viewer`,
   `listed-hearing-viewer` or `hearing-manager` role, and its hearing journeys call the service's
-  hearings component in this JVM. ExUI shows the tab only for jurisdictions in a list compiled into
-  it, so cftlib loads a script into ExUI's node process that adds the jurisdiction to that list,
-  to `HEARINGS_JURISDICTIONS`, and to `services.hearings.<jurisdiction>.serviceApi`. It reads
-  ExUI's config files for the defaults and the variables' names, so a newer ExUI is followed. A
-  build that sets the hearings component itself, with `XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW`
-  or `RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_<X>`, keeps it, and cftlib warns that it wins
-  over the hearings service.
+  hearings component in this JVM. ExUI shows the tab only for jurisdictions and case types in a
+  list compiled into it, so cftlib loads a script into ExUI's node process that adds the
+  jurisdiction, for any case type, to that list, to `HEARINGS_JURISDICTIONS`, and to
+  `services.hearings.<jurisdiction>.serviceApi`. A jurisdiction ExUI lists already, as it does
+  CIVIL for the `CIVIL` case type only, gets its other case types too. The script reads ExUI's
+  config files for the defaults and the variables' names, so a newer ExUI is followed. A build
+  that sets the hearings component itself keeps it, and ExUI's log says so: in the variable ExUI
+  reads for it, such as `RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_IAC` for IA or
+  `XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW`, or in `RSE_LIB_XUI_ENV_NODE_CONFIG`.
 - The Service Bus emulator gets a subscription to HMC's `hmc-to-cft` topic that receives the
   service's hearing updates, filtered by its HMCTS service ids as in an environment. It's named
   `hmc-to-<jurisdiction>-subscription` unless `withSubscription` names it, and it wins over a
-  subscription of the same name in a `RSE_LIB_SERVICEBUS_CONFIG` file.
+  subscription of the same name in a `RSE_LIB_SERVICEBUS_CONFIG` file. Use `withSubscription` to
+  give the name the application is configured to read, where that isn't the default, as with
+  `ST_CIC`'s `hmc-to-st_cic-subscription`.
 
 #### Reference data
 
@@ -746,7 +750,7 @@ The service supplies the data with `CFTLib` in its `CFTLibConfigurer`:
 | --- | --- |
 | `setCommonDataList(serviceId, category, ListValue...)` | `GET /refdata/commondata/lov/categories/{category}`. A null service id gives the list every service without its own gets |
 | `setCaseFlags(serviceId, CaseFlag...)` | `GET /refdata/commondata/caseflags/service-id={id}` |
-| `addCourtVenues(CourtVenue...)` | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode. `GET /refdata/location/regions` gives the regions the venues name |
+| `addCourtVenues(CourtVenue...)` | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode. `GET /refdata/location/regions` gives the regions the venues name, as rd-location-ref-api does: all of them without a parameter or for `regionId=ALL`, 404 when none match the ids or descriptions asked for, and 400 for both parameters |
 
 ```java
 lib.setCommonDataList("AAA7", "HearingType",
@@ -766,18 +770,21 @@ from where it is in the tree. Each method also takes a JSON string, the body the
 so a response saved from AAT, or a stub a service shares with its other environments, can be used
 as it is. JSON that isn't a response of that kind fails the call: case flags that are neither an
 array of flags nor `flags[0].FlagDetails`, a list that is neither rows nor `list_of_values`, or a
-venue without an `epimms_id`.
+venue without an `epimms_id`. A list's rows are of the category it's given as, so a saved
+response of another category fails too, as does more than one JSON value.
 
 A site has a venue for each of its court types, so a venue is the same venue as another when its
 ePIMMS id and court type are. A venue given in Java takes its ePIMMS id as its `court_venue_id`.
-When devtools restarts the application, what its `CFTLibConfigurer` gave before is forgotten as it
-runs again, so a list, flag or venue taken out of it goes.
+When devtools restarts the application, what its `CFTLibConfigurer`s gave before is forgotten as
+they run again, so a list, flag or venue taken out of them goes, as does everything when no
+configurer is left. What a configurer gives from a thread of its own belongs to its application
+while only that application's configurers are running.
 
 The data can also be files under `src/cftlib/refdata` (`RSE_LIB_REFDATA_DIR`), which are read on
 each request, so an edit applies without a restart. Each file is either the body the real API
 returns or the same rows as a JSON array. What's given with `CFTLib` replaces the files': a
-service's case flags replace its file, a list replaces the file's lists of the same categories,
-including its children's, for the same service, and a venue replaces the file's rows for the same
+service's case flags replace its file, a list, even an empty one, replaces the file's lists of the
+same categories, including its children's, for the same service, and a venue replaces the file's rows for the same
 site and court type. Every other row of `court-venues.json` is served.
 
 | File | Holds | Answers |

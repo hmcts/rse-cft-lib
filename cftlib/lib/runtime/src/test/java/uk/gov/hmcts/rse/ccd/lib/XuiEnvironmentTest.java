@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -355,7 +356,8 @@ class XuiEnvironmentTest {
             assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
                 .containsEntry("CFTLIB_HEARINGS_SERVICES",
                     "[{\"jurisdiction\":\"CIVIL\",\"serviceApi\":\"http://localhost:4000\"}]")
-                .containsEntry("NODE_OPTIONS", "--require \"" + XuiEnvironment.hostHearingsPreload() + "\"");
+                .containsEntry("NODE_OPTIONS", "--require \""
+                    + XuiEnvironment.hostHearingsPreload().toString().replace('\\', '/') + "\"");
         }, HearingsService.of("civil", 4000, "AAA7"));
     }
 
@@ -383,14 +385,32 @@ class XuiEnvironmentTest {
     }
 
     @Test
-    void namesTheHearingsComponentSettingsThatWinOverAHearingsService() {
+    void namesOnlyTheHearingsComponentSettingsExUiReceives() {
         var source = Map.of("XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW", "http://fis",
+            "XUI_SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://reaches-nothing",
             "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://civil",
             "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_IAC", "",
             "XUI_SERVICES_HMC_HEARINGS_COMPONENT_API", "http://hmc");
 
-        assertThat(XuiEnvironment.hearingsComponentSettings(source)).containsExactly(
+        assertThat(XuiEnvironment.hearingsComponentSettings(source,
+            List.of(HearingsService.of("PRIVATELAW", 4001, "ABA5")))).containsExactly(
             "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_CIVIL", "XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW");
+        // cftlib passes PRIVATELAW's on as its own default, which a PRIVATELAW service is the only one to replace.
+        assertThat(XuiEnvironment.hearingsComponentSettings(source, List.of(HearingsService.of("CIVIL", 4000, "AAA7"))))
+            .containsExactly("RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_CIVIL");
+    }
+
+    @Test
+    void givesNodeAWindowsScriptPathWithForwardSlashes() {
+        assertThat(XuiEnvironment.hearingsServices(List.of(HearingsService.of("CIVIL", 4000, "AAA7")),
+            "http://localhost", "C:\\Users\\me\\AppData\\Local\\Temp\\cftlib\\cftlib-hearings.js"))
+            .containsEntry("NODE_OPTIONS", "--require \"C:/Users/me/AppData/Local/Temp/cftlib/cftlib-hearings.js\"");
+    }
+
+    @Test
+    void namesTheHostScriptForItsContent() {
+        assertThat(XuiEnvironment.hostHearingsPreload().getFileName().toString())
+            .matches("cftlib-hearings-[0-9a-f]{12}\\.js");
     }
 
     @Test

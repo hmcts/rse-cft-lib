@@ -22,6 +22,8 @@ public class ControlPlane {
     private static volatile CFTLib api;
     // The application whose CFTLibConfigurers are running on this thread, which what they configure belongs to.
     private static final ThreadLocal<String> CONFIGURING = new ThreadLocal<>();
+    // Every application whose configurers are running, for what they configure from threads of their own.
+    private static final List<String> CONFIGURING_APPS = new CopyOnWriteArrayList<>();
     // Told when an application's configurers run, so what they configured last time can be forgotten.
     private static final List<Consumer<String>> CONFIGURING_LISTENERS = new CopyOnWriteArrayList<>();
 
@@ -116,18 +118,26 @@ public class ControlPlane {
     public static void configure(String app, Runnable configurers) {
         CONFIGURING_LISTENERS.forEach(listener -> listener.accept(app));
         CONFIGURING.set(app);
+        CONFIGURING_APPS.add(app);
         try {
             configurers.run();
         } finally {
+            CONFIGURING_APPS.remove(app);
             CONFIGURING.remove();
         }
     }
 
     /**
-     * The application whose CFTLibConfigurers are running on this thread, or null outside them, such as in a test.
+     * The application whose CFTLibConfigurers are running on this thread. On another thread, such as one a configurer
+     * starts, it is the application whose configurers are running if only one's are. Otherwise null, as in a test.
      */
     public static String configuringApp() {
-        return CONFIGURING.get();
+        var app = CONFIGURING.get();
+        if (app != null) {
+            return app;
+        }
+        var apps = List.copyOf(CONFIGURING_APPS);
+        return apps.size() == 1 ? apps.get(0) : null;
     }
 
     /**

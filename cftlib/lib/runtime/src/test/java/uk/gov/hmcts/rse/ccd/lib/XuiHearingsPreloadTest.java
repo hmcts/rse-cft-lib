@@ -14,11 +14,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Runs the script ExUI loads for hearings services in node, against a stand-in for ExUI: its config files, and a
- * server that answers /external/configuration-ui as ExUI's does: through middleware that sends the headers first,
- * compressed when asked, and in more than one write.
+ * server that answers /external/configuration-ui as ExUI's does. By default that is one end with nothing sending the
+ * headers first; with compression turned on, it is through middleware that sends the headers first, compressed when
+ * asked, and in more than one write.
  */
 class XuiHearingsPreloadTest {
 
@@ -53,9 +56,14 @@ class XuiHearingsPreloadTest {
             return end.call(this, data, encoding);
           };
         }
+        const compressed = process.env.STAND_IN_COMPRESSION === 'true';
         const server = http.createServer((req, res) => {
-          compression(res);
           res.setHeader('Content-Type', 'application/json');
+          if (!compressed) {
+            res.end(configuration, 'utf8');
+            return;
+          }
+          compression(res);
           let body = Buffer.from(configuration);
           if ((req.headers['accept-encoding'] || '').includes('gzip')) {
             body = zlib.gzipSync(body);
@@ -81,19 +89,77 @@ class XuiHearingsPreloadTest {
                 nodeConfig: process.env.NODE_CONFIG,
                 child: child.trim(),
                 encoding: res.headers['content-encoding'] || null,
+                status: res.statusCode,
                 length: Number(res.headers['content-length']),
                 bodyLength: Buffer.byteLength(body),
                 body: JSON.parse(body)
               }));
               server.close();
             });
+          }).on('error', (e) => {
+            console.error(e.message);
+            process.exit(1);
           });
         });
         """;
 
-    @Test
-    void addsTheServicesToExUisConfigAndHearingsTab(@TempDir Path dir) throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void addsTheServicesToExUisConfigAndHearingsTab(boolean compression, @TempDir Path dir) throws Exception {
         assumeTrue(nodeAvailable(), "node is not on the PATH");
+        var process = exUi(dir, compression);
+        process.environment().put("SERVICES_HEARINGS_COMPONENT_API_IAC", "http://set-by-the-build");
+        process.environment().remove("NODE_CONFIG");
+        var output = run(process);
+
+        var result = MAPPER.readTree(output.stdout().get(output.stdout().size() - 1));
+        assertThat(result.get("jurisdictions").asText()).isEqualTo("SSCS,CIVIL,IA,DIVORCE");
+        assertThat(result.get("civil").asText()).isEqualTo("http://jvm:4000");
+        assertThat(result.get("ia").asText()).isEqualTo("http://set-by-the-build");
+        assertThat(result.get("nodeConfig").asText())
+            .isEqualTo("{\"services\":{\"hearings\":{\"divorce\":{\"serviceApi\":\"http://jvm:4003\"}}}}");
+        // A process the first starts inherits what it set, rather than adding to it again.
+        assertThat(result.get("child").asText()).isEqualTo("SSCS,CIVIL,IA,DIVORCE|"
+            + "{\"services\":{\"hearings\":{\"divorce\":{\"serviceApi\":\"http://jvm:4003\"}}}}");
+        assertThat(String.join("\n", output.stderr()))
+            .contains("SERVICES_HEARINGS_COMPONENT_API_IAC is set to http://set-by-the-build");
+
+        assertThat(result.get("status").asInt()).isEqualTo(200);
+        assertThat(result.get("encoding").isNull()).isTrue();
+        assertThat(result.get("length").asInt()).isEqualTo(result.get("bodyLength").asInt());
+        var tab = result.at("/body/hearingJurisdictionConfig/hearingJurisdictions/.+");
+        assertThat(tab).extracting(variation -> variation.get("jurisdiction").asText())
+            .containsExactly("SSCS", "CIVIL", "CIVIL", "IA", "DIVORCE");
+        // ExUI's own entry for CIVIL is kept, and the service's adds its other case types.
+        assertThat(tab.get(1).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly("CIVIL");
+        assertThat(tab.get(2).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly(".+");
+        assertThat(tab.get(4).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly(".+");
+        assertThat(result.at("/body/hearingJurisdictionConfig/hearingAmendment/.+")).isEmpty();
+    }
+
+    @Test
+    void keepsWhatTheBuildPutInNodeConfig(@TempDir Path dir) throws Exception {
+        assumeTrue(nodeAvailable(), "node is not on the PATH");
+        var process = exUi(dir, false);
+        // The config library reads NODE_CONFIG over the variables, so the services are added there.
+        process.environment().put("NODE_CONFIG", """
+            {"services": {"hearings": {"hearingsJurisdictions": "SSCS",
+              "divorce": {"serviceApi": "http://set-by-the-build"}}}}
+            """);
+        var output = run(process);
+
+        var result = MAPPER.readTree(output.stdout().get(output.stdout().size() - 1));
+        var hearings = MAPPER.readTree(result.get("nodeConfig").asText()).at("/services/hearings");
+        assertThat(hearings.get("hearingsJurisdictions").asText()).isEqualTo("SSCS,CIVIL,IA,DIVORCE");
+        assertThat(hearings.at("/divorce/serviceApi").asText()).isEqualTo("http://set-by-the-build");
+        // Not as a variable as well, which the config library would read under NODE_CONFIG.
+        assertThat(result.has("jurisdictions")).isFalse();
+        assertThat(String.join("\n", output.stderr()))
+            .contains("NODE_CONFIG's services.hearings.divorce.serviceApi is set to http://set-by-the-build");
+    }
+
+    // ExUI's config files, the stand-in server and the script, with three hearings services declared.
+    private static ProcessBuilder exUi(Path dir, boolean compression) throws Exception {
         var config = Files.createDirectories(dir.resolve("config"));
         Files.writeString(config.resolve("default.json"), """
             {"services": {"hearings": {"hearingsJurisdictions": "SSCS,CIVIL"}}}
@@ -111,36 +177,16 @@ class XuiHearingsPreloadTest {
 
         var process = new ProcessBuilder("node", "server.js").directory(dir.toFile());
         process.environment().put("NODE_OPTIONS", "--require \"" + preload + "\"");
+        process.environment().put("STAND_IN_COMPRESSION", String.valueOf(compression));
         process.environment().put("CFTLIB_HEARINGS_SERVICES", """
             [{"jurisdiction": "CIVIL", "serviceApi": "http://jvm:4000"},
              {"jurisdiction": "IA", "serviceApi": "http://jvm:4001"},
              {"jurisdiction": "DIVORCE", "serviceApi": "http://jvm:4003"}]
             """);
-        process.environment().put("SERVICES_HEARINGS_COMPONENT_API_IAC", "http://set-by-the-build");
-        process.environment().remove("HEARINGS_JURISDICTIONS");
-        process.environment().remove("NODE_CONFIG");
-        var output = run(process);
-
-        var result = MAPPER.readTree(output.stdout().get(output.stdout().size() - 1));
-        assertThat(result.get("jurisdictions").asText()).isEqualTo("SSCS,CIVIL,IA,DIVORCE");
-        assertThat(result.get("civil").asText()).isEqualTo("http://jvm:4000");
-        assertThat(result.get("ia").asText()).isEqualTo("http://set-by-the-build");
-        assertThat(result.get("nodeConfig").asText())
-            .isEqualTo("{\"services\":{\"hearings\":{\"divorce\":{\"serviceApi\":\"http://jvm:4003\"}}}}");
-        // A process the first starts inherits what it set, rather than adding to it again.
-        assertThat(result.get("child").asText()).isEqualTo("SSCS,CIVIL,IA,DIVORCE|"
-            + "{\"services\":{\"hearings\":{\"divorce\":{\"serviceApi\":\"http://jvm:4003\"}}}}");
-        assertThat(String.join("\n", output.stderr()))
-            .contains("SERVICES_HEARINGS_COMPONENT_API_IAC is set to http://set-by-the-build");
-
-        assertThat(result.get("encoding").isNull()).isTrue();
-        assertThat(result.get("length").asInt()).isEqualTo(result.get("bodyLength").asInt());
-        var tab = result.at("/body/hearingJurisdictionConfig/hearingJurisdictions/.+");
-        assertThat(tab).extracting(variation -> variation.get("jurisdiction").asText())
-            .containsExactly("SSCS", "CIVIL", "IA", "DIVORCE");
-        assertThat(tab.get(1).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly("CIVIL");
-        assertThat(tab.get(3).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly(".+");
-        assertThat(result.at("/body/hearingJurisdictionConfig/hearingAmendment/.+")).isEmpty();
+        List.of("HEARINGS_JURISDICTIONS", "SERVICES_HEARINGS_COMPONENT_API_CIVIL",
+            "SERVICES_HEARINGS_COMPONENT_API_IAC", "CFTLIB_HEARINGS_CONFIGURED", "NODE_CONFIG")
+            .forEach(process.environment()::remove);
+        return process;
     }
 
     @Test

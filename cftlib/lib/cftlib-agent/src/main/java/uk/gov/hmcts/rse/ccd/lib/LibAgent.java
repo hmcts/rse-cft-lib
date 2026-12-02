@@ -59,6 +59,9 @@ public class LibAgent {
         if (!configurers.isEmpty()) {
             var api = ControlPlane.getApi();
             ControlPlane.configure(serviceName, () -> configurers.forEach(configurer -> configure(configurer, api)));
+        } else {
+            // After a devtools restart without the configurers it had, what they gave is forgotten all the same.
+            ControlPlane.configure(serviceName, () -> { });
         }
         if (!configurers.isEmpty() && dumpDefinitions) {
             ControlPlane.getApi().dumpDefinitionSnapshots();

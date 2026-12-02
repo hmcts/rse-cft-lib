@@ -303,6 +303,9 @@ class RefDataTest {
         assertThat(refData.regions(null, "london")).extracting(region -> region.get("region_id").asText())
             .containsExactly("1");
         assertThat(refData.regions("ALL", null).get(0).get("welsh_description").isNull()).isTrue();
+        assertThat(refData.regions(null, null)).hasSize(3);
+        assertThat(refData.regions("1,11", null)).extracting(region -> region.get("region_id").asText())
+            .containsExactly("1", "11");
     }
 
     @Test
@@ -373,8 +376,47 @@ class RefDataTest {
             .hasMessageContaining("list_of_values");
         assertThatThrownBy(() -> RefData.setCommonDataList("AAA7", "HearingType", "[\"TRI\"]"))
             .hasMessageContaining("JSON objects");
+        assertThatThrownBy(() -> RefData.setCommonDataList("AAA7", "HearingType",
+            "[{\"category_key\": \"HearingSubChannel\", \"key\": \"TEL\"}]"))
+            .hasMessageContaining("a row of the HearingSubChannel list");
+        assertThatThrownBy(() -> RefData.addCourtVenues("[{\"epimms_id\": \"1\"}] [{\"epimms_id\": \"2\"}]"))
+            .hasMessageContaining("Not one JSON value");
 
         assertThat(refData.caseFlags("AAA7", null, null, null)).isEmpty();
+        assertThat(refData.courtVenues(Map.of())).isEmpty();
+    }
+
+    @Test
+    void anEmptyListReplacesTheFilesList() throws IOException {
+        write("lov/AAA7/HearingType.json", """
+            [{"key": "TRI", "value_en": "Trial"}]
+            """);
+        write("lov/AAA7/HearingChannel.json", """
+            [{"key": "INTER", "value_en": "In Person"}]
+            """);
+        RefData.setCommonDataList("AAA7", "HearingType", List.of());
+        RefData.setCommonDataList("AAA7", "HearingChannel", "{\"list_of_values\": []}");
+
+        assertThat(refData.listOfValues("HearingType", "AAA7", null, null, null, null)).isEmpty();
+        assertThat(refData.listOfValues("HearingChannel", "AAA7", null, null, null, null)).isEmpty();
+    }
+
+    @Test
+    void forgetsWhatAConfigurerGaveFromAThreadOfItsOwn() {
+        ControlPlane.configure("service", () -> {
+            var thread = new Thread(() -> RefData.addCourtVenues(List.of(CourtVenue.of("1", "One", "10"))));
+            thread.start();
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertThat(refData.courtVenues(Map.of())).hasSize(1);
+
+        // As after a devtools restart with no configurers.
+        ControlPlane.configure("service", () -> { });
+
         assertThat(refData.courtVenues(Map.of())).isEmpty();
     }
 

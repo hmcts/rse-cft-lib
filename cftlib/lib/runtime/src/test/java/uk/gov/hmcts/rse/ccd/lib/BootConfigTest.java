@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -21,9 +22,22 @@ class BootConfigTest {
      * A service's boot configurer, as the service's manifest lists it.
      */
     public static class ServiceBoot implements CFTLibBootConfigurer {
+        static final AtomicInteger RUNS = new AtomicInteger();
+
         @Override
         public void configure(CFTLibBoot boot) {
+            RUNS.incrementAndGet();
             boot.addHearingsService(HearingsService.of("civil", 4000, "AAA7"));
+        }
+    }
+
+    /**
+     * A configurer on cftlib's runtime classpath, which isn't searched either.
+     */
+    public static class RuntimeBoot implements CFTLibBootConfigurer {
+        @Override
+        public void configure(CFTLibBoot boot) {
+            boot.addHearingsService(HearingsService.of("SSCS", 4002, "BBA3"));
         }
     }
 
@@ -44,20 +58,23 @@ class BootConfigTest {
 
     @Test
     void runsTheConfigurersOnTheApplicationsAndTestsClasspathsOnce(@TempDir Path dir) throws Exception {
-        var services = dir.resolve("services");
-        Files.createDirectories(services.resolve("META-INF/services"));
-        Files.writeString(services.resolve(BootConfig.SERVICE_FILE), ServiceBoot.class.getName() + "\n");
-        var runtime = manifest(dir, "runtime", services);
-        var application = manifest(dir, "hostApplication", services);
-        var tests = manifest(dir, "libTest", services);
+        ServiceBoot.RUNS.set(0);
         var cftService = dir.resolve("cft-service");
         Files.createDirectories(cftService.resolve("META-INF/services"));
         Files.writeString(cftService.resolve(BootConfig.SERVICE_FILE), CftServiceBoot.class.getName() + "\n");
-        var other = manifest(dir, "ccd-data-store-api", cftService);
+        var runtimeClasses = dir.resolve("runtime-classes");
+        Files.createDirectories(runtimeClasses.resolve("META-INF/services"));
+        Files.writeString(runtimeClasses.resolve(BootConfig.SERVICE_FILE), RuntimeBoot.class.getName() + "\n");
+        var services = dir.resolve("services");
+        Files.createDirectories(services.resolve("META-INF/services"));
+        Files.writeString(services.resolve(BootConfig.SERVICE_FILE), ServiceBoot.class.getName() + "\n");
 
-        var config = BootConfig.load(List.of(runtime, other, application, tests), Set.of("hmc"));
+        var config = BootConfig.load(List.of(manifest(dir, "runtime", runtimeClasses),
+            manifest(dir, "ccd-data-store-api", cftService), manifest(dir, "hostApplication", services),
+            manifest(dir, "libTest", services)), Set.of("hmc"));
 
         assertThat(config.hearingsServices()).extracting(HearingsService::jurisdiction).containsExactly("civil");
+        assertThat(ServiceBoot.RUNS).hasValue(1);
     }
 
     @Test
