@@ -1,5 +1,6 @@
 package uk.gov.hmcts.rse;
 
+import org.gradle.api.InvalidUserDataException;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.testfixtures.ProjectBuilder;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class CftLibPluginTest {
 
@@ -95,6 +97,54 @@ public class CftLibPluginTest {
         assertThat(task.getEnvironment()).doesNotContainKey("RSE_LIB_XUI");
     }
 
+    @Test
+    public void startsTheServiceBusEmulatorWithTheServicebusFeature() {
+        CftlibExec task = task("bootWithCCD");
+        task.features("hmc");
+
+        task.resolveDependencies();
+
+        assertThat(task.getEnvironment().get("COMPOSE_PROFILES").toString().split(",")).contains("servicebus");
+    }
+
+    @Test
+    public void leavesTheServiceBusEmulatorToTheBuildWhenItIsExternal() {
+        CftlibExec task = task("bootWithCCD");
+        task.dependencyMode = DependencyMode.Process;
+        task.features("hmc");
+        task.environment("RSE_LIB_SERVICEBUS", "external");
+        task.environment("COMPOSE_PROFILES", "servicebus,mine");
+
+        task.resolveDependencies();
+
+        assertThat(task.getEnvironment()).containsEntry("COMPOSE_PROFILES", "xui,xui-mo,mine");
+        assertThat(task.getEnvironment()).containsEntry("RSE_LIB_FEATURES",
+            "hmc,servicebus,localServices");
+    }
+
+    @Test
+    public void rejectsAServiceBusChoiceItDoesNotKnow() {
+        CftlibExec task = task("bootWithCCD");
+        task.environment("RSE_LIB_SERVICEBUS", "embedded");
+
+        assertThatThrownBy(task::resolveDependencies)
+            .isInstanceOf(InvalidUserDataException.class)
+            .hasMessageContaining("RSE_LIB_SERVICEBUS=embedded");
+    }
+
+    @Test
+    public void writesTheServiceBusConfigWithTheFeaturesOfTheTaskThatNeedsIt() {
+        Project project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        project.getPlugins().apply(CftLibPlugin.class);
+        var task = (ServiceBusConfigExec) project.getTasks().getByName("writeServiceBusConfig");
+
+        task.features("hmc");
+
+        assertThat(task.getResolvedFeatures()).contains(Feature.servicebus, Feature.hmc);
+        assertThat(task.getMainClass().get()).isEqualTo("uk.gov.hmcts.rse.ccd.lib.ServiceBusConfigMain");
+    }
+
     private CftlibExec task(String name) {
         Project project = ProjectBuilder.builder().build();
         project.getPlugins().apply("java");
@@ -102,7 +152,8 @@ public class CftLibPluginTest {
         // A task inherits this process's environment, which must not decide these tests.
         task.getEnvironment().keySet().removeAll(
             List.of("RSE_LIB_XUI", "RSE_LIB_XUI_MO", "RSE_LIB_DEPENDENCY_MODE", "COMPOSE_PROFILES",
-                "SIMULATOR_STORAGE_TYPE", "SIMULATOR_STORAGE_PERSISTENT_FILE", "RSE_LIB_CLEAN_BOOT", "CI"));
+                "SIMULATOR_STORAGE_TYPE", "SIMULATOR_STORAGE_PERSISTENT_FILE", "RSE_LIB_CLEAN_BOOT", "CI",
+                "RSE_LIB_SERVICEBUS", "RSE_LIB_FEATURES"));
         return task;
     }
 

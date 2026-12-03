@@ -47,15 +47,12 @@ import org.awaitility.core.ConditionTimeoutException;
  * by itself with RSE_LIB_HMI_AUTO_RESPOND.
  */
 public class Hearings {
-    static final String SYSTEM_USERNAME = "hmc-system-user@cftlib.local";
-    static final String SYSTEM_PASSWORD = "password";
     // The port Service.hmcHmiInboundAdapter pins.
     static final String INBOUND_ADAPTER_URL = "http://localhost:4559";
     // The port Service.hmcCftHearingService pins.
     static final int HEARING_SERVICE_PORT = 4561;
     // The hearing service's database, as Service.Hmc names it.
     static final String HMC_DATABASE = "hmc_cft_hearing_service";
-    static final String IDAM_URL = "http://localhost:5062";
     // In java.io.tmpdir, as the hmcCftHearingService service's arguments expect.
     static final String ROOM_ATTRIBUTES_FILE = "cftlib-hmc-room-attributes.json";
     static final String AUTO_RESPOND = "RSE_LIB_HMI_AUTO_RESPOND";
@@ -152,11 +149,20 @@ public class Hearings {
         }
         var thread = new Thread(() -> {
             ControlPlane.waitForBoot();
-            api.createIdamUser(SYSTEM_USERNAME, "caseworker", "hearing-manager");
+            var env = System.getenv();
+            var user = SystemUsers.hmc(env);
+            var idamUrl = idamUrl(env);
+            String userId;
+            if (CftlibConfig.localAuth()) {
+                api.createIdamUser(user.username(), "caseworker", "hearing-manager");
+                userId = idamUserId(user.username());
+            } else {
+                userId = lookUpUserId(HttpClient.newHttpClient(), idamUrl, user, SystemUsers.hmcClient(env));
+            }
             // HMC checks its callers' organisational role assignments. With no attributes this one covers every
             // jurisdiction and case type.
             api.configureRoleAssignments(new Gson().toJson(List.of(Map.of(
-                "id", idamUserId(SYSTEM_USERNAME),
+                "id", userId,
                 "overrideAll", true,
                 "roleAssignments", List.of(Map.of(
                     "roleType", "ORGANISATION",
@@ -476,25 +482,71 @@ public class Hearings {
         return "http://localhost:" + port + "/cases/case-details/" + caseReference;
     }
 
+    /**
+     * IDAM's address: the simulator's when cftlib runs it, otherwise the IDAM_API_URL the build or cftlib chose.
+     */
+    static String idamUrl(Map<String, String> env) {
+        if (SystemUsers.localAuth(env)) {
+            return "http://localhost:5062";
+        }
+        var url = System.getProperty("IDAM_API_URL", env.get("IDAM_API_URL"));
+        return url == null || url.isBlank() ? "https://idam-api.aat.platform.hmcts.net" : url.trim();
+    }
+
     // The inbound adapter checks its caller's token against IDAM, so it needs a real one rather than a dummy.
-    @SneakyThrows
     private String systemUserToken() {
+        var env = System.getenv();
+        return passwordToken(http, idamUrl(env), SystemUsers.hmc(env), SystemUsers.hmcClient(env));
+    }
+
+    /**
+     * The id AAT's IDAM gives the user, which is what role assignments for it are made against.
+     */
+    @SneakyThrows
+    static String lookUpUserId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
+                               SystemUsers.Credentials client) {
+        var token = passwordToken(http, idamUrl, user, client);
+        var response = http.send(HttpRequest.newBuilder(URI.create(idamUrl + "/o/userinfo"))
+                .header("Authorization", "Bearer " + token)
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("IDAM would not say who " + user.username() + " is: "
+                + response.statusCode());
+        }
+        var info = new Gson().fromJson(response.body(), Map.class);
+        var id = info.get("uid") != null ? info.get("uid") : info.get("sub");
+        if (id == null) {
+            throw new IllegalStateException("IDAM's userinfo for " + user.username() + " has no uid.");
+        }
+        return id.toString();
+    }
+
+    @SneakyThrows
+    static String passwordToken(HttpClient http, String idamUrl, SystemUsers.Credentials user,
+                                SystemUsers.Credentials client) {
         var form = Map.of(
             "grant_type", "password",
-            "username", SYSTEM_USERNAME,
-            "password", SYSTEM_PASSWORD,
-            "client_id", "hmi",
-            "client_secret", "hmi",
+            "username", user.username(),
+            "password", user.password(),
+            "client_id", client.username(),
+            "client_secret", client.password(),
             "scope", "openid profile roles"
         );
         var encoded = String.join("&", form.entrySet().stream()
             .map(e -> e.getKey() + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
             .toList());
-        var response = http.send(HttpRequest.newBuilder(URI.create(IDAM_URL + "/o/token"))
+        var response = http.send(HttpRequest.newBuilder(URI.create(idamUrl + "/o/token"))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(encoded))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
-        return gson.fromJson(response.body(), Map.class).get("access_token").toString();
+        var token = new Gson().fromJson(response.body(), Map.class).get("access_token");
+        if (token == null) {
+            throw new IllegalStateException("IDAM gave no token for " + user.username() + ": "
+                + response.statusCode());
+        }
+        return token.toString();
     }
 }

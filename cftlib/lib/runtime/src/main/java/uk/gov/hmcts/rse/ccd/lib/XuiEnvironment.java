@@ -166,7 +166,7 @@ final class XuiEnvironment {
         env.put("SERVICES_JUDICIAL_BOOKING_API_PATH", value(source, "SERVICES_JUDICIAL_BOOKING_API_PATH",
             "http://am-judicial-booking-service-aat.service.core-compute-aat.internal"));
 
-        var services = "localAuth".equals(source.get("RSE_LIB_AUTH-MODE")) && Features.enabled(source, "hmc")
+        var services = Features.enabled(source, "hmc")
             ? BootConfig.get().hearingsServices() : List.<HearingsService>of();
         if (!services.isEmpty()) {
             if (services.stream().anyMatch(service -> service.jurisdiction().equalsIgnoreCase("PRIVATELAW"))
@@ -390,7 +390,8 @@ final class XuiEnvironment {
      */
     private static Map<String, String> withLocalAuth(Map<String, String> source, Network network) {
         if (!"localAuth".equals(source.get("RSE_LIB_AUTH-MODE"))) {
-            return source;
+            // AAT's HMC cannot see the cases in cftlib's CCD, so ExUI calls the hearing service in this JVM.
+            return Features.enabled(source, "hmc") ? withLocalHearings(source, network) : source;
         }
         var host = "http://" + jvmHost(source, network);
         var runtime = host + ":5062";
@@ -401,9 +402,7 @@ final class XuiEnvironment {
         resolved.put("XUI_IDAM_LOGIN_URL", xuiIdamLoginUrl(source));
         resolved.put("SERVICES_WORK_ALLOCATION_TASK_API", host + ":8087");
         if (Features.enabled(source, "hmc")) {
-            // The hearings tab and its journeys call HMC, which the hmc feature runs on the port it pins.
-            resolved.put("XUI_SERVICES_HMC_HEARINGS_COMPONENT_API",
-                value(source, "XUI_SERVICES_HMC_HEARINGS_COMPONENT_API", host + ":" + Hearings.HEARING_SERVICE_PORT));
+            resolved.putAll(withLocalHearings(source, network));
         }
         if (Features.enabled(source, "refData")) {
             // The reference data stand-in is in the runtime, on the S2S port.
@@ -416,6 +415,16 @@ final class XuiEnvironment {
         resolved.put("XUI_EM_DOCASSEMBLY_API", value(source, "XUI_EM_DOCASSEMBLY_API", runtime));
         resolved.put("XUI_DOCUMENTS_API", value(source, "XUI_DOCUMENTS_API", runtime));
         resolved.put("XUI_DOCUMENTS_API_V2", value(source, "XUI_DOCUMENTS_API_V2", runtime));
+        return resolved;
+    }
+
+    /**
+     * The hearings tab and its journeys call HMC, which the hmc feature runs on the port it pins.
+     */
+    private static Map<String, String> withLocalHearings(Map<String, String> source, Network network) {
+        var resolved = new LinkedHashMap<>(source);
+        resolved.put("XUI_SERVICES_HMC_HEARINGS_COMPONENT_API", value(source, "XUI_SERVICES_HMC_HEARINGS_COMPONENT_API",
+            "http://" + jvmHost(source, network) + ":" + Hearings.HEARING_SERVICE_PORT));
         return resolved;
     }
 

@@ -40,40 +40,54 @@ public enum Feature {
     }
 
     /**
-     * Whether the feature only runs with local auth. Work allocation and hearings create the users their services act
-     * as, and HMC's listings are signed in, in the IDAM simulator. With AAT auth, ExUI reads AAT's reference data.
+     * Whether the feature only runs with local auth. The reference data stand-in replaces what ExUI reads, which with
+     * AAT auth is AAT's own. Work allocation and hearings sign their system users in to whichever IDAM is in use, and
+     * the document and IDAM endpoints of localServices are not mounted with AAT auth.
      */
     public boolean requiresLocalAuth() {
-        return this == wa || this == hmc || this == localServices || this == refData;
+        return this == refData;
     }
 
     /**
      * The features named, with the features they need.
      */
     public static Set<Feature> resolve(Iterable<String> names) {
+        return resolve(names, true);
+    }
+
+    static Set<Feature> resolve(Iterable<String> names, boolean localAuth) {
         var result = new LinkedHashSet<Feature>();
         for (var name : names) {
             var trimmed = name.trim();
             if (!trimmed.isEmpty()) {
-                add(result, parse(trimmed));
+                add(result, parse(trimmed), localAuth);
             }
         }
         return result;
     }
 
     public static Set<Feature> resolve(Iterable<String> configured, Map<String, ?> environment) {
+        return resolve(configured, environment, true);
+    }
+
+    /**
+     * With AAT auth hearings do not bring the reference data stand-in, as ExUI reads AAT's.
+     */
+    public static Set<Feature> resolve(Iterable<String> configured, Map<String, ?> environment, boolean localAuth) {
         var names = new ArrayList<String>();
         configured.forEach(names::add);
         var requested = environment.get("RSE_LIB_FEATURES");
         if (requested != null) {
             names.addAll(Arrays.asList(requested.toString().split(",")));
         }
-        return resolve(names);
+        return resolve(names, localAuth);
     }
 
-    private static void add(Set<Feature> result, Feature feature) {
+    private static void add(Set<Feature> result, Feature feature, boolean localAuth) {
         if (result.add(feature)) {
-            feature.requires.forEach(f -> add(result, f));
+            feature.requires.stream()
+                .filter(f -> localAuth || !f.requiresLocalAuth())
+                .forEach(f -> add(result, f, localAuth));
         }
     }
 

@@ -39,7 +39,6 @@ import org.awaitility.Awaitility;
  * RSE_LIB_WA_CASE_EVENT_SOURCES as database:schema pairs.
  */
 public class WorkAllocation {
-    static final String SYSTEM_USERNAME = "wa-system-user@cftlib.local";
     // The ports Service.waCaseEventHandler and Service.waTaskMonitor pin.
     static final String CASE_EVENT_HANDLER_URL = "http://localhost:8088";
     static final String TASK_MONITOR_URL = "http://localhost:8077";
@@ -146,7 +145,10 @@ public class WorkAllocation {
 
     @SneakyThrows
     private void prepare() {
-        api.createIdamUser(SYSTEM_USERNAME, systemUserRoles(System.getenv()));
+        // With AAT's IDAM the account exists already, with the roles AAT gave it.
+        if (CftlibConfig.localAuth()) {
+            api.createIdamUser(SystemUsers.wa(System.getenv()).username(), systemUserRoles(System.getenv()));
+        }
         try (var bpmn = getClass().getResourceAsStream("/wa/wa-task-initiation-ia-asylum.bpmn")) {
             // WA deploys its task process without a tenant, so every service's DMNs can start it. Under its own
             // name, so that Camunda recognises it on the next boot and keeps the version it has.

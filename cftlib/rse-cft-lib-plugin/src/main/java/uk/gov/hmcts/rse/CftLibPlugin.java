@@ -84,6 +84,7 @@ public class CftLibPlugin implements Plugin<Project> {
         dumpDefinitions.getOutputs().upToDateWhen(x -> false);
 
         configureJacoco(project, createTestTask(project));
+        createServiceBusConfigTask(project, manifestTask);
         createCftlibJarTask(project);
     }
 
@@ -249,6 +250,22 @@ public class CftLibPlugin implements Plugin<Project> {
         // build has had its say over the dependency mode.
         exec.getOutputs().upToDateWhen(x -> false);
         return exec;
+    }
+
+    /**
+     * For a Service Bus emulator that cftlib does not start, which reads its config as it starts.
+     */
+    private void createServiceBusConfigTask(Project project, ManifestTask hostAppManifestTask) {
+        var exec = project.getTasks().create("writeServiceBusConfig", ServiceBusConfigExec.class);
+        exec.setDescription("Writes the Service Bus emulator's Config.json for an emulator cftlib does not start.");
+        exec.getMainClass().set("uk.gov.hmcts.rse.ccd.lib.ServiceBusConfigMain");
+        var output = cftlibBuildDir(project).file("servicebus/Config.json").getAsFile();
+        var libTest = cftlibBuildDir(project).file("libTest").getAsFile();
+        exec.dependsOn(hostAppManifestTask, "manifestTest", "cftlibClasses");
+        exec.args(output, getHostApplicationManifestFile(project), libTest);
+        exec.getOutputs().upToDateWhen(x -> false);
+        exec.doFirst(x -> exec.classpath(detachedConfiguration(project,
+            libDependencies(project, "runtime", "bootstrapper"))));
     }
 
     private void createManifestTasks(Project project) {

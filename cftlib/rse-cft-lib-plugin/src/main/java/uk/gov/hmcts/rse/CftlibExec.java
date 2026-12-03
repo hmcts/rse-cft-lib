@@ -50,7 +50,7 @@ public class CftlibExec extends JavaExec {
 
     @Internal
     public Set<Feature> getResolvedFeatures() {
-        return Feature.resolve(features, getEnvironment());
+        return Feature.resolve(features, getEnvironment(), authMode == AuthMode.Local);
     }
 
     void checkFeaturesSupportAuthMode() {
@@ -61,7 +61,7 @@ public class CftlibExec extends JavaExec {
         if (!localOnly.isEmpty()) {
             throw new InvalidUserDataException("The " + String.join(" and ", localOnly)
                 + (localOnly.size() == 1 ? " feature needs" : " features need") + " authMode = AuthMode.Local on "
-                + getName() + ", since it creates its users in the IDAM simulator.");
+                + getName() + ", since it serves the reference data that ExUI reads from AAT otherwise.");
         }
     }
 
@@ -148,7 +148,18 @@ public class CftlibExec extends JavaExec {
             offUnlessChosen("RSE_LIB_XUI");
             offUnlessChosen("RSE_LIB_XUI_MO");
         }
+        checkServiceBusChoice();
         setComposeProfiles();
+    }
+
+    void checkServiceBusChoice() {
+        if (!unset("RSE_LIB_SERVICEBUS")) {
+            var value = String.valueOf(getEnvironment().get("RSE_LIB_SERVICEBUS")).trim();
+            if (!List.of("docker", "external").contains(value.toLowerCase())) {
+                throw new InvalidUserDataException("RSE_LIB_SERVICEBUS=" + value
+                    + " is not valid. Expected one of [docker, external].");
+            }
+        }
     }
 
     private boolean processMode() {
@@ -184,6 +195,7 @@ public class CftlibExec extends JavaExec {
         }
         var resolved = getResolvedFeatures();
         resolved.forEach(feature -> feature.composeProfiles.stream()
+            .filter(profile -> !externalServiceBus(profile))
             .filter(profile -> !profiles.contains(profile))
             .forEach(profiles::add));
         // Read by the runtime, which prepares the features' dependencies such as their databases.
@@ -200,6 +212,12 @@ public class CftlibExec extends JavaExec {
             profiles.add(name);
         }
         environment("COMPOSE_PROFILES", String.join(",", profiles));
+    }
+
+    // The emulator is the one something else starts, so compose is not to start another.
+    private boolean externalServiceBus(String profile) {
+        return "servicebus".equals(profile)
+            && "external".equalsIgnoreCase(String.valueOf(getEnvironment().get("RSE_LIB_SERVICEBUS")).trim());
     }
 
     private static boolean ownProfile(String name) {

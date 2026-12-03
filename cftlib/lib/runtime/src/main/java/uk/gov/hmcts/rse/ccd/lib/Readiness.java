@@ -103,9 +103,12 @@ public class Readiness {
     }
 
     boolean serviceBusReady() {
+        return serviceBusReady(CftlibConfig.serviceBusHost(), CftlibConfig.serviceBusHttpPort());
+    }
+
+    boolean serviceBusReady(String host, int port) {
         try {
-            var c = (HttpURLConnection) new URL("http://localhost:"
-                + ControlPlane.getEnvVar("SERVICEBUS_HTTP_PORT", 5300) + "/health").openConnection();
+            var c = (HttpURLConnection) new URL("http://" + host + ":" + port + "/health").openConnection();
             timeout(c);
             if (c.getResponseCode() == 200) {
                 return true;

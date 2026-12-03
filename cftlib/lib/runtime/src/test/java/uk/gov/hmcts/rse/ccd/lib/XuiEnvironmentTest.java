@@ -362,6 +362,36 @@ class XuiEnvironmentTest {
     }
 
     @Test
+    void manageCasesCallsTheLocalHearingServiceWithAatAuthToo() {
+        var aat = Map.of("RSE_LIB_FEATURES", "hmc");
+
+        assertThat(XuiEnvironment.manageCases(aat, XuiEnvironment.Network.DOCKER, 3000))
+            .containsEntry("SERVICES_HMC_HEARINGS_COMPONENT_API", "http://host.docker.internal:4561")
+            .containsEntry("SERVICES_IDAM_API_URL", "https://idam-api.aat.platform.hmcts.net");
+        assertThat(XuiEnvironment.manageCases(aat, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_HMC_HEARINGS_COMPONENT_API", "http://localhost:4561");
+        withHearingsServices(() -> assertThat(XuiEnvironment.manageCases(aat, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("CFTLIB_HEARINGS_SERVICES",
+                "[{\"jurisdiction\":\"CIVIL\",\"serviceApi\":\"http://localhost:4000\"}]"),
+            HearingsService.of("civil", 4000, "AAA7"));
+    }
+
+    @Test
+    void buildsHearingsComponentWinsWithAatAuth() {
+        var source = Map.of("RSE_LIB_FEATURES", "hmc", "XUI_SERVICES_HMC_HEARINGS_COMPONENT_API", "http://hmc");
+
+        assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_HMC_HEARINGS_COMPONENT_API", "http://hmc");
+    }
+
+    @Test
+    void manageCasesKeepsAatsHearingServiceWithAatAuthWithoutTheHmcFeature() {
+        assertThat(XuiEnvironment.manageCases(Map.of(), XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_HMC_HEARINGS_COMPONENT_API",
+                "http://hmc-cft-hearing-service-aat.service.core-compute-aat.internal");
+    }
+
+    @Test
     void manageCasesLoadsNoScriptWithoutHearingsServicesOrTheHmcFeature() {
         assertThat(XuiEnvironment.manageCases(Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc"),
             XuiEnvironment.Network.DOCKER, 3000)).doesNotContainKeys("NODE_OPTIONS", "CFTLIB_HEARINGS_SERVICES");

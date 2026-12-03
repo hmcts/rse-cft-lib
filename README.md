@@ -474,10 +474,11 @@ Within a mode each dependency can be chosen individually, which is also how you 
 | `RSE_LIB_ES` | `docker` | `stub`, `external` | follows the mode |
 | `RSE_LIB_XUI` | `docker`, `off` | `process`, `off` | follows the mode; `off` for a process mode `cftlibTest` |
 | `RSE_LIB_XUI_MO` | `docker`, `off` | `process`, `off` | `docker` in docker mode, `off` in process mode |
+| `RSE_LIB_SERVICEBUS` | `docker`, `external` | `external` | `docker`; process mode needs `external` for `servicebus` and `hmc` |
 
 The two sets do not mix: compose brings up every container it manages whatever the individual variables say, so `RSE_LIB_ES=docker` in process mode is rejected rather than half applied. Switch `RSE_LIB_DEPENDENCY_MODE` to run a dependency as a container.
 
-`external` means cftlib uses something already running: set `RSE_LIB_DB_HOST`, `RSE_LIB_DB_PORT`, `RSE_LIB_DB_USERNAME` and `RSE_LIB_DB_PASSWORD` for a database, or `SEARCH_ELASTIC_HOSTS` for elasticsearch.
+`external` means cftlib uses something already running (for the Service Bus emulator, see [Running the Service Bus emulator outside cftlib](#running-the-service-bus-emulator-outside-cftlib)): set `RSE_LIB_DB_HOST`, `RSE_LIB_DB_PORT`, `RSE_LIB_DB_USERNAME` and `RSE_LIB_DB_PASSWORD` for a database, or `SEARCH_ELASTIC_HOSTS` for elasticsearch.
 
 ### The elasticsearch stub
 
@@ -643,11 +644,11 @@ consumer overrides are preserved.
 | Feature | Provides | Requires |
 | --- | --- | --- |
 | `camunda` | In-process Camunda engine | |
-| `servicebus` | Azure Service Bus emulator | Docker dependency mode |
-| `localServices` | Local dm-store and IDAM compatibility endpoints; data-store system user | Local auth |
+| `servicebus` | Azure Service Bus emulator | Docker dependency mode, or `RSE_LIB_SERVICEBUS=external` |
+| `localServices` | Local dm-store and IDAM compatibility endpoints; data-store system user | Local auth, otherwise has no effect |
 | `wa` | Work allocation services and case-event delivery | `camunda`, `localServices` |
 | `refData` | A stand-in for the reference data ExUI reads, which the service supplies | Local auth |
-| `hmc` | Hearing service, HMI adapters, and an HMI stand-in answered from a page or tests | `servicebus`, `localServices`, `refData` |
+| `hmc` | Hearing service, HMI adapters, and an HMI stand-in answered from a page or tests | `servicebus`, `localServices`, and `refData` with local auth |
 
 For documents alone, set `features 'localServices'` and `authMode = AuthMode.Local`.
 This supplies a default `DM_STORE_BASE_URL` and document URL pattern only when the
@@ -659,6 +660,26 @@ WA reads new case events from CCD and any `database:schema` pairs in
 `RSE_LIB_WA_CASE_EVENT_SOURCES`. It replaces the JMS delivery path for local tests;
 do not run another publisher for the same WA destination. Events rejected five
 times are set aside for that run.
+
+#### Work allocation and hearings with AAT auth
+
+`wa` and `hmc` also run with `authMode = AuthMode.AAT`, against AAT's IDAM and S2S. Cftlib then creates no
+users: each feature signs in as an AAT account you name, and the boot fails at once if one is missing.
+
+| Variable | Feature | |
+| -------- | ------- | - |
+| `RSE_LIB_WA_SYSTEM_USERNAME`, `RSE_LIB_WA_SYSTEM_PASSWORD` | `wa` | WA's system user, `wa-system-user` in the WA key vault. It needs the roles WA's own AAT user has, `caseworker-wa-task-configuration` and the services' system update roles, in AAT IDAM. `RSE_LIB_WA_SYSTEM_USER_ROLES` is not used |
+| `RSE_LIB_HMC_SYSTEM_USERNAME`, `RSE_LIB_HMC_SYSTEM_PASSWORD` | `hmc` | An AAT user with the `caseworker` and `hearing-manager` roles. The inbound adapter calls the hearing service as it, and cftlib gives it the `hearing-manager` organisational role assignment under the id AAT's IDAM reports for it (`/o/userinfo`) |
+| `RSE_LIB_HMC_IDAM_CLIENT_ID`, `RSE_LIB_HMC_IDAM_CLIENT_SECRET` | `hmc` | An AAT IDAM client that allows the password grant, which signs that user in |
+
+With local auth these variables are ignored: the simulator users keep their fixed names and the password
+`password`, and the client is `hmi`.
+
+Under AAT auth cftlib's IDAM-simulator-only parts are off. The `refData` feature is, so `hmc` does not bring it, and
+ExUI reads AAT's reference data and calls AAT's hearings component rather than the HMC in this JVM. `localServices`
+does nothing, as its dm-store and IDAM endpoints are not mounted and the data-store system user is AAT's. The
+services' own AAT configuration, such as their S2S secrets, still comes from the AAT environment as for other
+services.
 
 #### Hearings and the HMI stand-in
 
@@ -734,6 +755,45 @@ A service that requests hearings declares itself with `addHearingsService` in a
   subscription of the same name in a `RSE_LIB_SERVICEBUS_CONFIG` file. Use `withSubscription` to
   give the name the application is configured to read, where that isn't the default, as with
   `ST_CIC`'s `hmc-to-st_cic-subscription`.
+
+#### Running the Service Bus emulator outside cftlib
+
+`RSE_LIB_SERVICEBUS=external` makes cftlib use a Service Bus emulator you run yourself, in either
+dependency mode, which is how `servicebus` and `hmc` work in process mode. Cftlib does not start the
+emulator. It waits for `http://<RSE_LIB_SERVICEBUS_HOST>:<SERVICEBUS_HTTP_PORT>/health`, then opens the
+Service Bus gate, and services and tests connect as they do to cftlib's own emulator, with
+`RSE_LIB_SERVICEBUS_CONNECTION_STRING`. Without it, process mode with these features fails at boot.
+
+| Variable | Default | |
+| -------- | ------- | - |
+| `RSE_LIB_SERVICEBUS` | `docker` | `docker` starts the emulator with compose, `external` leaves it to you |
+| `RSE_LIB_SERVICEBUS_HOST` | `localhost` | Host of the emulator, for the health check and the connection string. Used only with `external`. AMQP is port 5672, which Azure SDKs other than .NET assume |
+| `SERVICEBUS_HTTP_PORT` | `5300` | The emulator's health port |
+
+Run two containers, as in cftlib's compose file, with the same password in both:
+
+| Container | Image | Environment |
+| --------- | ----- | ----------- |
+| SQL Server | `mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04` (amd64 only) | `MSSQL_SA_PASSWORD`, `ACCEPT_EULA=Y` |
+| Service Bus emulator | `mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1` | `SQL_SERVER` (the SQL Server's host), `MSSQL_SA_PASSWORD`, `ACCEPT_EULA=Y`, `SQL_WAIT_INTERVAL=60`; ports 5672 and 5300 |
+
+The emulator reads its entities from `/ServiceBus_Emulator/ConfigFiles/Config.json` as it starts, so it
+needs the file first. `./gradlew writeServiceBusConfig` writes the one cftlib would have written to
+`build/cftlib/servicebus/Config.json`: the entities of the task's features, HMC's subscriptions for the hearings
+services your `CFTLibBootConfigurer`s add, and the files in `RSE_LIB_SERVICEBUS_CONFIG`. Give it the same
+`features` and environment as the cftlib task, and mount the file into the emulator:
+
+```groovy
+writeServiceBusConfig {
+    features 'hmc'
+    environment 'RSE_LIB_SERVICEBUS_CONFIG', file('src/cftlib/servicebus.json').path
+}
+```
+
+Cftlib does not restart or reload the emulator, so rewrite the file and restart the emulator when the entities
+change. In a Kubernetes pod, run the two as sibling containers on localhost, with `SQL_SERVER` as `localhost`,
+the file in a shared volume written by an init step, and `RSE_LIB_DEPENDENCY_MODE=process RSE_LIB_SERVICEBUS=external`
+on the cftlib task.
 
 #### Reference data
 

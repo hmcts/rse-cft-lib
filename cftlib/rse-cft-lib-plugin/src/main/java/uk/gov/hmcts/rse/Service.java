@@ -206,8 +206,8 @@ public enum Service {
     // Settings the WA services share. The runtime creates the system user when the wa feature is on.
     static final class Wa {
         static final String CAMUNDA_URL = "http://localhost:${CAMUNDA_PORT:8999}/engine-rest";
-        static final String SYSTEM_USERNAME = "wa-system-user@cftlib.local";
-        static final String SYSTEM_PASSWORD = "password";
+        static final String SYSTEM_USERNAME = "${RSE_LIB_WA_SYSTEM_USERNAME:wa-system-user@cftlib.local}";
+        static final String SYSTEM_PASSWORD = "${RSE_LIB_WA_SYSTEM_PASSWORD:password}";
     }
 
     // Settings the HMC services share. The runtime creates the system user and serves HMI when the hmc feature is on.
@@ -219,8 +219,8 @@ public enum Service {
         static final String TO_CFT_TOPIC = "hmc-to-cft";
         static final String HMI_URL = "http://localhost:${RSE_LIB_S2S_PORT:8489}/hmi";
         static final String TOKEN_PATH = "/oauth2/token";
-        static final String SYSTEM_USERNAME = "hmc-system-user@cftlib.local";
-        static final String SYSTEM_PASSWORD = "password";
+        static final String SYSTEM_USERNAME = "${RSE_LIB_HMC_SYSTEM_USERNAME:hmc-system-user@cftlib.local}";
+        static final String SYSTEM_PASSWORD = "${RSE_LIB_HMC_SYSTEM_PASSWORD:password}";
         // The services that call HMC in an environment, which a build can replace with RSE_LIB_HMC_S2S_SERVICES.
         static final String S2S_AUTHORISED_SERVICES = "${RSE_LIB_HMC_S2S_SERVICES:xui_webapp,hmc_hmi_inbound_adapter,"
             + "civil_service,et_cos,et_hearings_api,ia_hearings_api,prl_cos_api,prl-cos-api,sscs,fis_hmc_api,pcs_api,"

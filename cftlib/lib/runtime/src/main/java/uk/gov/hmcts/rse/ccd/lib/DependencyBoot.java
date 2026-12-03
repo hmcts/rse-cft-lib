@@ -1,6 +1,7 @@
 package uk.gov.hmcts.rse.ccd.lib;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -69,16 +70,23 @@ public class DependencyBoot {
         };
     }
 
-    /**
-     * The Service Bus emulator, which the hmc feature brings, is only available as a container.
-     */
     private DependencyProvider processProvider() {
-        if (Readiness.composeProfiles(System.getenv()).contains("servicebus")) {
-            throw new IllegalStateException("The Service Bus emulator, which the servicebus and hmc features use, "
-                + "only runs as a container, so cannot be combined with RSE_LIB_DEPENDENCY_MODE=process. Use "
-                + "RSE_LIB_DEPENDENCY_MODE=docker.");
-        }
+        requireServiceBusSupport(System.getenv());
         return new ProcessProvider();
+    }
+
+    /**
+     * The Service Bus emulator, which the hmc feature brings, is only available as a container, so process mode
+     * needs one that something else started.
+     */
+    static void requireServiceBusSupport(Map<String, String> env) {
+        if (Readiness.composeProfiles(env).contains("servicebus")
+            && CftlibConfig.serviceBusMode(env) != CftlibConfig.ServiceBusMode.EXTERNAL) {
+            throw new IllegalStateException("The Service Bus emulator, which the servicebus and hmc features use, "
+                + "only runs as a container, so cftlib cannot start it with RSE_LIB_DEPENDENCY_MODE=process. Use "
+                + "RSE_LIB_DEPENDENCY_MODE=docker, or run the emulator yourself and set "
+                + "RSE_LIB_SERVICEBUS=external.");
+        }
     }
 
     /**
@@ -131,6 +139,8 @@ public class DependencyBoot {
         }
         requireDocker("RSE_LIB_DB", CftlibConfig.dbMode(), CftlibConfig.DbMode.DOCKER);
         requireDocker("RSE_LIB_ES", CftlibConfig.esMode(), CftlibConfig.EsMode.DOCKER);
+        // Compose may leave the emulator to the build, but an unknown value should not pass unnoticed.
+        CftlibConfig.serviceBusMode();
         // XUI can be turned off in docker mode, since its containers sit behind a compose profile.
         if (CftlibConfig.xuiMode() == CftlibConfig.XuiMode.PROCESS) {
             throw unsupported("RSE_LIB_XUI", "process");
