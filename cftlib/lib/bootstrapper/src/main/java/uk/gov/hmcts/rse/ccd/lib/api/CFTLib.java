@@ -31,6 +31,59 @@ public interface CFTLib {
     void createJudicialUser(String email, String personalCode);
 
     /**
+     * With the refData feature, one of rd-commondata-api's lists of values, such as HearingType, in the order ExUI
+     * shows it. The stand-in serves it from GET /refdata/commondata/lov/categories/{category}. It replaces the list of
+     * the category given for the service before, and the service's lists under RSE_LIB_REFDATA_DIR of its category
+     * and of its values' children's categories. No values replace them with an empty list.
+     *
+     * @param serviceId the HMCTS service id, such as AAA7, or null for the list every service without its own gets
+     * @param category  rd-commondata-api's category id, such as HearingType
+     */
+    void setCommonDataList(String serviceId, String category, ListValue... values);
+
+    /**
+     * With the refData feature, one of rd-commondata-api's lists of values as its GET
+     * /refdata/commondata/lov/categories/{category} returns it: {@code {"list_of_values": [...]}}, or the array. A
+     * response saved from AAT, or from stubs the service shares with its other environments, works as it is.
+     *
+     * @throws IllegalArgumentException if it isn't one JSON value, isn't rows of JSON objects in either form, or has
+     *     a row whose category_key isn't the category
+     */
+    void setCommonDataList(String serviceId, String category, String json);
+
+    /**
+     * With the refData feature, a service's case flags, which ExUI offers when a flag is raised and HMC sends with a
+     * hearing request. Replaces any the service had, including a file under RSE_LIB_REFDATA_DIR.
+     */
+    void setCaseFlags(String serviceId, CaseFlag... flags);
+
+    /**
+     * With the refData feature, a service's case flags as rd-commondata-api's GET
+     * /refdata/commondata/caseflags/service-id={id} returns them: {@code {"flags": [{"FlagDetails": [...]}]}}, or the
+     * FlagDetails array.
+     *
+     * @throws IllegalArgumentException if it isn't JSON, or isn't flags as JSON objects in either form
+     */
+    void setCaseFlags(String serviceId, String json);
+
+    /**
+     * With the refData feature, court venues, which ExUI's hearing journeys and case management location searches
+     * offer, and the regions they name. A site has a venue for each of its court types, so a venue with the ePIMMS id
+     * and court type of one added before, or of rows under RSE_LIB_REFDATA_DIR, replaces them. Each venue's
+     * court_venue_id is its ePIMMS id.
+     */
+    void addCourtVenues(CourtVenue... venues);
+
+    /**
+     * With the refData feature, court venues as rd-location-ref-api's GET /refdata/location/court-venues returns them:
+     * a JSON array. A venue with the epimms_id and court_type_id of one added before, or of rows under
+     * RSE_LIB_REFDATA_DIR, replaces them.
+     *
+     * @throws IllegalArgumentException if it isn't a JSON array of objects, each with an epimms_id
+     */
+    void addCourtVenues(String json);
+
+    /**
      * Create a CCD User Profile.
      */
     void createProfile(String id, String jurisdiction, String caseType, String state);
@@ -140,6 +193,13 @@ public interface CFTLib {
      * @param body a HearingDetailsRequest: {@code {"hearingResponse": {"meta": ..., "hearing": ...}}}
      */
     void sendHmiListing(String hearingId, String body);
+
+    /**
+     * With the hmc feature, whether the HMI stand-in answers each hearing request itself, as List Assist would,
+     * rather than waiting for a test or someone on the runtime's /hmi page to. RSE_LIB_HMI_AUTO_RESPOND=true turns it
+     * on when cftlib starts, and the /hmi page can change it.
+     */
+    void setHmiAutoRespond(boolean enabled);
 
     String generateDummyS2SToken(String serviceName);
 

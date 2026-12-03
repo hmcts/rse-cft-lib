@@ -18,7 +18,7 @@ import uk.gov.hmcts.rse.ccd.lib.RefData;
 
 /**
  * A stand-in for the reference data ExUI reads, with the refData feature: rd-commondata-api's lists of values and case
- * flags, rd-location-ref-api's court venues and rd-judicial-api's judges. The data is in {@link RefData}.
+ * flags, rd-location-ref-api's court venues and regions, and rd-judicial-api's judges. The data is in {@link RefData}.
  */
 @Conditional(RefDataOnly.class)
 @RestController
@@ -61,6 +61,21 @@ public class RefDataApi {
     @GetMapping(value = "/refdata/location/court-venues/venue-search", produces = MediaType.APPLICATION_JSON_VALUE)
     public List<JsonNode> searchCourtVenues(@RequestParam Map<String, String> query) {
         return refData.searchCourtVenues(query);
+    }
+
+    @GetMapping(value = "/refdata/location/regions", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<List<ObjectNode>> regions(
+        @RequestParam(value = "regionId", required = false) String regionId,
+        @RequestParam(value = "region", required = false) String region) {
+        // As rd-location-ref-api answers: one parameter at most, and not found when none match those asked for.
+        var byId = regionId != null && !regionId.isBlank();
+        var byDescription = region != null && !region.isBlank();
+        if (byId && byDescription) {
+            return ResponseEntity.badRequest().build();
+        }
+        var regions = refData.regions(regionId, region);
+        return regions.isEmpty() && (byId || byDescription)
+            ? ResponseEntity.notFound().build() : ResponseEntity.ok(regions);
     }
 
     @PostMapping(value = "/refdata/judicial/users", produces = MediaType.APPLICATION_JSON_VALUE)

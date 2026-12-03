@@ -1,9 +1,24 @@
 package uk.gov.hmcts.rse.ccd.lib;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
 
 /**
  * The environment the two XUI apps run with, for both docker and host process mode.
@@ -14,6 +29,15 @@ import java.util.Properties;
  * interpolation source falls back to the default.
  */
 final class XuiEnvironment {
+    // The script ExUI loads to show the hearings services' jurisdictions, in the runtime's resources.
+    static final String HEARINGS_PRELOAD = "/xui/cftlib-hearings.js";
+    // Where compose mounts it in the ExUI container.
+    static final String CONTAINER_HEARINGS_PRELOAD = "/opt/cftlib/cftlib-hearings.js";
+    // Where a build sets the hearings component ExUI calls for a jurisdiction, in place of a hearings service's: any
+    // variable passed to ExUI as it is, and the one cftlib passes on itself.
+    private static final String HEARINGS_COMPONENT_OVERRIDE = "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_";
+    private static final String PRIVATELAW_HEARINGS_COMPONENT = "XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW";
+
 
     static final String XUI_ENV_PREFIX = "RSE_LIB_XUI_ENV_";
     // ExUI's URLs for rd-commondata-api, rd-location-ref-api and rd-judicial-api, which the refData feature serves.
@@ -142,8 +166,109 @@ final class XuiEnvironment {
         env.put("SERVICES_JUDICIAL_BOOKING_API_PATH", value(source, "SERVICES_JUDICIAL_BOOKING_API_PATH",
             "http://am-judicial-booking-service-aat.service.core-compute-aat.internal"));
 
-        env.putAll(overrides(rawSource));
+        var services = "localAuth".equals(source.get("RSE_LIB_AUTH-MODE")) && Features.enabled(source, "hmc")
+            ? BootConfig.get().hearingsServices() : List.<HearingsService>of();
+        if (!services.isEmpty()) {
+            if (services.stream().anyMatch(service -> service.jurisdiction().equalsIgnoreCase("PRIVATELAW"))
+                && value(source, PRIVATELAW_HEARINGS_COMPONENT, null) == null) {
+                // Only cftlib's default, which the PRIVATELAW hearings service replaces.
+                env.remove("SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW");
+            }
+            hearingsComponentSettings(rawSource, services).forEach(setting -> System.out.println("**** Cftlib: "
+                + setting + " is set. Where it is the hearings component ExUI reads for a jurisdiction a "
+                + "CFTLibBootConfigurer gave a HearingsService for, ExUI calls it in place of that service, and says "
+                + "so in its log. Remove it if you meant the HearingsService."));
+            env.putAll(hearingsServices(services, jvm, hearingsPreload(network)));
+        }
+        var overrides = overrides(rawSource);
+        if (env.containsKey("NODE_OPTIONS") && overrides.containsKey("NODE_OPTIONS")) {
+            overrides.put("NODE_OPTIONS", env.get("NODE_OPTIONS") + " " + overrides.get("NODE_OPTIONS"));
+        }
+        env.putAll(overrides);
         return forNetwork(env, network);
+    }
+
+    /**
+     * What ExUI needs to show each hearings service's hearings, in this JVM, for a case in its jurisdiction: the
+     * services, and the script that reads them as ExUI starts. ExUI shows the Hearings tab only for the jurisdictions
+     * in a list compiled into it, and reads the hearings component from services.hearings.{jurisdiction}.serviceApi
+     * only for a jurisdiction in HEARINGS_JURISDICTIONS, so the script adds to both, using ExUI's own config files for
+     * the defaults and the variables' names. See {@code xui/cftlib-hearings.js}.
+     */
+    static Map<String, String> hearingsServices(List<HearingsService> services, String jvm, String preload) {
+        var env = new LinkedHashMap<String, String>();
+        if (services.isEmpty()) {
+            return env;
+        }
+        var json = new JsonArray();
+        for (var service : services) {
+            var item = new JsonObject();
+            item.addProperty("jurisdiction", service.jurisdiction().toUpperCase(Locale.ROOT));
+            item.addProperty("serviceApi", jvm + ":" + service.port());
+            json.add(item);
+        }
+        env.put("CFTLIB_HEARINGS_SERVICES", json.toString());
+        // Node reads a backslash in NODE_OPTIONS as an escape, and takes a Windows path with forward slashes.
+        env.put("NODE_OPTIONS", "--require \"" + preload.replace('\\', '/') + "\"");
+        return env;
+    }
+
+    /**
+     * Where the ExUI on a network loads the hearings script from: mounted in the container, or written beside cftlib's
+     * other files on the host.
+     */
+    static String hearingsPreload(Network network) {
+        return network == Network.DOCKER ? CONTAINER_HEARINGS_PRELOAD : hostHearingsPreload().toString();
+    }
+
+    // Named for its content, so builds on other cftlib versions sharing the temporary directory don't change the
+    // script under one another's ExUI.
+    static Path hostHearingsPreload() {
+        try (var script = Objects.requireNonNull(XuiEnvironment.class.getResourceAsStream(HEARINGS_PRELOAD))) {
+            var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(script.readAllBytes()));
+            return Path.of(System.getProperty("java.io.tmpdir"), "cftlib",
+                "cftlib-hearings-" + hash.substring(0, 12) + ".js");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Writes the hearings script, which ExUI loads only when a build declares hearings services. It is written beside
+     * the file and moved into place, so a node process starting meanwhile never reads part of it.
+     */
+    static void writeHearingsPreload(Path file) {
+        try (var script = Objects.requireNonNull(XuiEnvironment.class.getResourceAsStream(HEARINGS_PRELOAD))) {
+            Files.createDirectories(file.getParent());
+            var written = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
+            try {
+                Files.copy(script, written, StandardCopyOption.REPLACE_EXISTING);
+                try {
+                    Files.move(written, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(written, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(written);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    // The settings a build has given that ExUI reads as a jurisdiction's hearings component, which win over a hearings
+    // service's for that jurisdiction: those passed to ExUI as they are, and PRIVATELAW's, which cftlib passes on.
+    static List<String> hearingsComponentSettings(Map<String, String> source, List<HearingsService> services) {
+        var privateLaw = services.stream().anyMatch(service -> service.jurisdiction().equalsIgnoreCase("PRIVATELAW"));
+        return source.entrySet().stream()
+            .filter(entry -> entry.getValue() != null && !entry.getValue().isBlank())
+            .map(Map.Entry::getKey)
+            .filter(key -> key.startsWith(HEARINGS_COMPONENT_OVERRIDE)
+                || privateLaw && key.equals(PRIVATELAW_HEARINGS_COMPONENT))
+            .sorted()
+            .toList();
     }
 
     /**

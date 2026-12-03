@@ -6,11 +6,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
 
 class XuiEnvironmentTest {
 
@@ -340,6 +342,107 @@ class XuiEnvironmentTest {
 
         assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
             .containsEntry("SERVICES_PRD_COMMONDATA_API", "http://rd-commondata-api-aat.service.core-compute-aat.internal");
+    }
+
+    @Test
+    void manageCasesGivesExUiTheHearingsServicesAndTheScriptThatReadsThem() {
+        var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc");
+        withHearingsServices(() -> {
+            assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.DOCKER, 3000))
+                .containsEntry("CFTLIB_HEARINGS_SERVICES",
+                    "[{\"jurisdiction\":\"CIVIL\",\"serviceApi\":\"http://host.docker.internal:4000\"}]")
+                .containsEntry("NODE_OPTIONS", "--require \"/opt/cftlib/cftlib-hearings.js\"")
+                .doesNotContainKeys("HEARINGS_JURISDICTIONS", "NODE_CONFIG");
+            assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
+                .containsEntry("CFTLIB_HEARINGS_SERVICES",
+                    "[{\"jurisdiction\":\"CIVIL\",\"serviceApi\":\"http://localhost:4000\"}]")
+                .containsEntry("NODE_OPTIONS", "--require \""
+                    + XuiEnvironment.hostHearingsPreload().toString().replace('\\', '/') + "\"");
+        }, HearingsService.of("civil", 4000, "AAA7"));
+    }
+
+    @Test
+    void manageCasesLoadsNoScriptWithoutHearingsServicesOrTheHmcFeature() {
+        assertThat(XuiEnvironment.manageCases(Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc"),
+            XuiEnvironment.Network.DOCKER, 3000)).doesNotContainKeys("NODE_OPTIONS", "CFTLIB_HEARINGS_SERVICES");
+        withHearingsServices(() -> assertThat(XuiEnvironment.manageCases(Map.of("RSE_LIB_AUTH-MODE", "localAuth"),
+                XuiEnvironment.Network.DOCKER, 3000)).doesNotContainKeys("NODE_OPTIONS", "CFTLIB_HEARINGS_SERVICES"),
+            HearingsService.of("civil", 4000, "AAA7"));
+    }
+
+    @Test
+    void privateLawHearingsServiceReplacesOnlyCftlibsDefault() {
+        var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc");
+        var explicit = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc",
+            "XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW", "http://fis");
+        withHearingsServices(() -> {
+            assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.DOCKER, 3000))
+                .doesNotContainKey("SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW");
+            // The script leaves a variable that is set alone, so the build's setting wins.
+            assertThat(XuiEnvironment.manageCases(explicit, XuiEnvironment.Network.DOCKER, 3000))
+                .containsEntry("SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW", "http://fis");
+        }, HearingsService.of("PRIVATELAW", 4001, "ABA5"));
+    }
+
+    @Test
+    void namesOnlyTheHearingsComponentSettingsExUiReceives() {
+        var source = Map.of("XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW", "http://fis",
+            "XUI_SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://reaches-nothing",
+            "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_CIVIL", "http://civil",
+            "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_IAC", "",
+            "XUI_SERVICES_HMC_HEARINGS_COMPONENT_API", "http://hmc");
+
+        assertThat(XuiEnvironment.hearingsComponentSettings(source,
+            List.of(HearingsService.of("PRIVATELAW", 4001, "ABA5")))).containsExactly(
+            "RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_CIVIL", "XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW");
+        // cftlib passes PRIVATELAW's on as its own default, which a PRIVATELAW service is the only one to replace.
+        assertThat(XuiEnvironment.hearingsComponentSettings(source, List.of(HearingsService.of("CIVIL", 4000, "AAA7"))))
+            .containsExactly("RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_CIVIL");
+    }
+
+    @Test
+    void givesNodeAWindowsScriptPathWithForwardSlashes() {
+        assertThat(XuiEnvironment.hearingsServices(List.of(HearingsService.of("CIVIL", 4000, "AAA7")),
+            "http://localhost", "C:\\Users\\me\\AppData\\Local\\Temp\\cftlib\\cftlib-hearings.js"))
+            .containsEntry("NODE_OPTIONS", "--require \"C:/Users/me/AppData/Local/Temp/cftlib/cftlib-hearings.js\"");
+    }
+
+    @Test
+    void namesTheHostScriptForItsContent() {
+        assertThat(XuiEnvironment.hostHearingsPreload().getFileName().toString())
+            .matches("cftlib-hearings-[0-9a-f]{12}\\.js");
+    }
+
+    @Test
+    void keepsTheBuildsOwnNodeOptionsWithTheHearingsScript() {
+        var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc",
+            "RSE_LIB_XUI_ENV_NODE_OPTIONS", "--max-old-space-size=4096");
+        withHearingsServices(() -> assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.DOCKER, 3000))
+                .containsEntry("NODE_OPTIONS",
+                    "--require \"/opt/cftlib/cftlib-hearings.js\" --max-old-space-size=4096"),
+            HearingsService.of("civil", 4000, "AAA7"));
+    }
+
+    @Test
+    void writesTheHearingsScript(@TempDir Path dir) throws Exception {
+        var file = dir.resolve("xui/cftlib-hearings.js");
+
+        XuiEnvironment.writeHearingsPreload(file);
+
+        assertThat(Files.readString(file)).contains("CFTLIB_HEARINGS_SERVICES", "/external/configuration-ui");
+    }
+
+    private static void withHearingsServices(Runnable test, HearingsService... services) {
+        var boot = new BootConfig();
+        for (var service : services) {
+            boot.addHearingsService(service);
+        }
+        BootConfig.set(boot);
+        try {
+            test.run();
+        } finally {
+            BootConfig.set(new BootConfig());
+        }
     }
 
     @Test

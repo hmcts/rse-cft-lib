@@ -172,6 +172,36 @@ public class CFTLibConfig implements CFTLibConfigurer {
 
 Note that your CFTLibConfigurer implementation must be in the cftlib sourceset.
 
+#### Configuring cftlib before it starts
+
+A `CFTLibConfigurer` runs once cftlib is up. By then the containers cftlib starts have read what
+they only read as they start: ExUI its environment, and the Service Bus emulator its topics and
+subscriptions. A `CFTLibBootConfigurer` in the cftlib sourceset configures these before anything
+starts:
+
+```java
+public class CivilCftlibBoot implements CFTLibBootConfigurer {
+
+  @Override
+  public void configure(CFTLibBoot boot) {
+    // ExUI's hearings tab calls this service, on port 4000, for CIVIL cases, and the Service Bus
+    // emulator gets hmc-to-civil-subscription, receiving HMC's updates for AAA6 and AAA7.
+    boot.addHearingsService(HearingsService.of("CIVIL", 4000, "AAA6", "AAA7"));
+  }
+}
+```
+
+cftlib finds it with `ServiceLoader` on the application's and its tests' classpaths, so list it in
+`src/cftlib/resources/META-INF/services/uk.gov.hmcts.rse.ccd.lib.api.CFTLibBootConfigurer`:
+
+```
+uk.gov.hmcts.reform.civil.cftlib.CivilCftlibBoot
+```
+
+It runs before Spring starts, so it needs a public no-argument constructor and can't be injected
+with anything. A hearings service is ignored, with a warning, if the task hasn't turned on `hmc`.
+See [Hearings](#hearings-and-the-hmi-stand-in).
+
 #### Test users
 
 `createIdamUser` creates an account in the IDAM simulator, whose password is `password`. Give an account a name and a
@@ -616,7 +646,7 @@ consumer overrides are preserved.
 | `servicebus` | Azure Service Bus emulator | Docker dependency mode |
 | `localServices` | Local dm-store and IDAM compatibility endpoints; data-store system user | Local auth |
 | `wa` | Work allocation services and case-event delivery | `camunda`, `localServices` |
-| `refData` | A stand-in for the reference data ExUI reads, from files the service supplies | Local auth |
+| `refData` | A stand-in for the reference data ExUI reads, which the service supplies | Local auth |
 | `hmc` | Hearing service, HMI adapters, and an HMI stand-in answered from a page or tests | `servicebus`, `localServices`, `refData` |
 
 For documents alone, set `features 'localServices'` and `authMode = AuthMode.Local`.
@@ -660,7 +690,8 @@ also have HMI reject the next request, for any case or one case, with a 400, whi
 in `EXCEPTION`. Refresh the page to see HMC's status after answering.
 
 To have HMI answer by itself, as List Assist would after listing a hearing, turn on automatic
-responses on the page, or set `RSE_LIB_HMI_AUTO_RESPOND=true` on the task. HMI then lists new
+responses on the page, call `setHmiAutoRespond(true)` on `CFTLib`, or set
+`RSE_LIB_HMI_AUTO_RESPOND=true` on the task. HMI then lists new
 and amended hearings, and confirms cancellations, once HMC has recorded that it accepted the
 request.
 
@@ -683,25 +714,85 @@ curl -X POST http://localhost:8489/hmi/requests/2000000123/listing -d start=2026
 Tests running in the cftlib JVM can use the Java API instead: `sendHmiListing`,
 `rejectNextHmiRequest` and `getHmiRequests` on `CFTLib`.
 
+A service that requests hearings declares itself with `addHearingsService` in a
+[`CFTLibBootConfigurer`](#configuring-cftlib-before-it-starts). Two things follow:
+
+- ExUI shows the Hearings tab on the jurisdiction's cases, to users with the `hearing-viewer`,
+  `listed-hearing-viewer` or `hearing-manager` role, and its hearing journeys call the service's
+  hearings component in this JVM. ExUI shows the tab only for jurisdictions and case types in a
+  list compiled into it, so cftlib loads a script into ExUI's node process that adds the
+  jurisdiction, for any case type, to that list, to `HEARINGS_JURISDICTIONS`, and to
+  `services.hearings.<jurisdiction>.serviceApi`. A jurisdiction ExUI lists already, as it does
+  CIVIL for the `CIVIL` case type only, gets its other case types too. The script reads ExUI's
+  config files for the defaults and the variables' names, so a newer ExUI is followed. A build
+  that sets the hearings component itself keeps it, and ExUI's log says so: in the variable ExUI
+  reads for it, such as `RSE_LIB_XUI_ENV_SERVICES_HEARINGS_COMPONENT_API_IAC` for IA or
+  `XUI_SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW`, or in `RSE_LIB_XUI_ENV_NODE_CONFIG`.
+- The Service Bus emulator gets a subscription to HMC's `hmc-to-cft` topic that receives the
+  service's hearing updates, filtered by its HMCTS service ids as in an environment. It's named
+  `hmc-to-<jurisdiction>-subscription` unless `withSubscription` names it, and it wins over a
+  subscription of the same name in a `RSE_LIB_SERVICEBUS_CONFIG` file. Use `withSubscription` to
+  give the name the application is configured to read, where that isn't the default, as with
+  `ST_CIC`'s `hmc-to-st_cic-subscription`.
+
 #### Reference data
 
 With `refData`, the runtime stands in for the reference data ExUI reads for case flags, case
 links and its hearing journeys: rd-commondata-api's lists of values and case flags,
-rd-location-ref-api's court venues and rd-judicial-api's judges. ExUI's URLs for them point at
+rd-location-ref-api's court venues and regions, and rd-judicial-api's judges. ExUI's URLs for them point at
 the runtime, unless the build sets them (`SERVICES_PRD_COMMONDATA_API`,
 `SERVICES_PRD_LOCATION_API`, `SERVICES_LOCATION_API`, `SERVICES_LOCATION_REF_API_URL`,
 `SERVICES_PRD_JUDICIAL_API` and `SERVICES_CASE_JUDICIAL_API`). `hmc` turns it on.
 
-The service supplies the data as files under `src/cftlib/refdata` (`RSE_LIB_REFDATA_DIR`). They're
-read on each request, so an edit applies without a restart. Each file is either the body the real
-API returns, so a response saved from AAT can be used as it is, or the same rows as a JSON array.
+The service supplies the data with `CFTLib` in its `CFTLibConfigurer`:
+
+| Method | Answers |
+| --- | --- |
+| `setCommonDataList(serviceId, category, ListValue...)` | `GET /refdata/commondata/lov/categories/{category}`. A null service id gives the list every service without its own gets |
+| `setCaseFlags(serviceId, CaseFlag...)` | `GET /refdata/commondata/caseflags/service-id={id}` |
+| `addCourtVenues(CourtVenue...)` | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode. `GET /refdata/location/regions` gives the regions the venues name, as rd-location-ref-api does: all of them without a parameter or for `regionId=ALL`, 404 when none match the ids or descriptions asked for, and 400 for both parameters |
+
+```java
+lib.setCommonDataList("AAA7", "HearingType",
+    ListValue.of("AAA7-TRI", "Trial", "Treial"),
+    ListValue.of("AAA7-DIS", "Disposal Hearing"));
+lib.setCaseFlags("AAA7",
+    CaseFlag.category("Party",
+        CaseFlag.flag("PF0002", "Vulnerable user").relevantToHearings(),
+        CaseFlag.category("Reasonable adjustment",
+            CaseFlag.flag("RA0019", "Step free / wheelchair access").relevantToHearings())));
+lib.addCourtVenues(CourtVenue.of("20262", "Central London County Court", "10").inRegion("1", "London"));
+```
+
+A list's order is the order the values are given in, and a value's children, such as a case
+type's sub-types, are given with `withChildren`. A flag's path, and whether it's a parent, follow
+from where it is in the tree. Each method also takes a JSON string, the body the real API returns,
+so a response saved from AAT, or a stub a service shares with its other environments, can be used
+as it is. JSON that isn't a response of that kind fails the call: case flags that are neither an
+array of flags nor `flags[0].FlagDetails`, a list that is neither rows nor `list_of_values`, or a
+venue without an `epimms_id`. A list's rows are of the category it's given as, so a saved
+response of another category fails too, as does more than one JSON value.
+
+A site has a venue for each of its court types, so a venue is the same venue as another when its
+ePIMMS id and court type are. A venue given in Java takes its ePIMMS id as its `court_venue_id`.
+When devtools restarts the application, what its `CFTLibConfigurer`s gave before is forgotten as
+they run again, so a list, flag or venue taken out of them goes, as does everything when no
+configurer is left. What a configurer gives from a thread of its own belongs to its application
+while only that application's configurers are running.
+
+The data can also be files under `src/cftlib/refdata` (`RSE_LIB_REFDATA_DIR`), which are read on
+each request, so an edit applies without a restart. Each file is either the body the real API
+returns or the same rows as a JSON array. What's given with `CFTLib` replaces the files': a
+service's case flags replace its file, a list, even an empty one, replaces the file's lists of the
+same categories, including its children's, for the same service, and a venue replaces the file's rows for the same
+site and court type. Every other row of `court-venues.json` is served.
 
 | File | Holds | Answers |
 | --- | --- | --- |
 | `lov/<category>.json` | Values of the category for any service, each naming it in `service_id`, or none for every service | `GET /refdata/commondata/lov/categories/{category}` |
 | `lov/<service id>/<category>.json` | Values of the category for the service, such as `lov/AAA7/HearingType.json` | The same |
 | `caseflags/<service id>.json` | The service's case flags | `GET /refdata/commondata/caseflags/service-id={id}` |
-| `court-venues.json` | Court venues | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode |
+| `court-venues.json` | Court venues | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode. The regions they name answer `GET /refdata/location/regions` |
 
 The lists of values are answered as rd-commondata-api answers them: a service's own values, or the
 values for every service if it has none, by `parentCategory`, `parentKey` and `key`, with
@@ -722,8 +813,9 @@ lib.createJudicialUser("judge@example.com", "9000001");
 `POST /refdata/judicial/users` finds them by `sidam_ids`, `object_ids` or `personal_code`, and
 `POST /refdata/judicial/users/search` by a `searchString` in their name or email.
 
-To take values from AAT, save its response to the matching file, for example on the VPN with an
-IDAM token and an S2S token for a service rd-commondata-api accepts:
+To take values from AAT, save its response, to a file under `RSE_LIB_REFDATA_DIR` or one the
+configurer reads, for example on the VPN with an IDAM token and an S2S token for a service
+rd-commondata-api accepts:
 
 ```shell
 curl -H "Authorization: Bearer $IDAM_TOKEN" -H "ServiceAuthorization: $S2S_TOKEN" \

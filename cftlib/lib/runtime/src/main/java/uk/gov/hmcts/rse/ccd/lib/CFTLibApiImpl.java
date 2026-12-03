@@ -35,7 +35,10 @@ import org.apache.http.impl.client.HttpClients;
 import org.apache.http.util.EntityUtils;
 import org.springframework.util.DigestUtils;
 import uk.gov.hmcts.rse.ccd.lib.api.CFTLib;
+import uk.gov.hmcts.rse.ccd.lib.api.CaseFlag;
+import uk.gov.hmcts.rse.ccd.lib.api.CourtVenue;
 import uk.gov.hmcts.rse.ccd.lib.api.IdamUser;
+import uk.gov.hmcts.rse.ccd.lib.api.ListValue;
 
 public class CFTLibApiImpl implements CFTLib {
 
@@ -74,6 +77,41 @@ public class CFTLibApiImpl implements CFTLib {
     @Override
     public void sendHmiListing(String hearingId, String body) {
         Hearings.get(this).sendHmiListing(hearingId, body);
+    }
+
+    @Override
+    public void setHmiAutoRespond(boolean enabled) {
+        Hearings.autoRespond(enabled);
+    }
+
+    @Override
+    public void setCommonDataList(String serviceId, String category, ListValue... values) {
+        RefData.setCommonDataList(serviceId, category, List.of(values));
+    }
+
+    @Override
+    public void setCommonDataList(String serviceId, String category, String json) {
+        RefData.setCommonDataList(serviceId, category, json);
+    }
+
+    @Override
+    public void setCaseFlags(String serviceId, CaseFlag... flags) {
+        RefData.setCaseFlags(serviceId, List.of(flags));
+    }
+
+    @Override
+    public void setCaseFlags(String serviceId, String json) {
+        RefData.setCaseFlags(serviceId, json);
+    }
+
+    @Override
+    public void addCourtVenues(CourtVenue... venues) {
+        RefData.addCourtVenues(List.of(venues));
+    }
+
+    @Override
+    public void addCourtVenues(String json) {
+        RefData.addCourtVenues(json);
     }
 
     @Override

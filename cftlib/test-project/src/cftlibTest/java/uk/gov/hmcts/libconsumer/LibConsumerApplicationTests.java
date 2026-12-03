@@ -24,6 +24,8 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.google.common.io.Resources;
 import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import lombok.SneakyThrows;
 import org.apache.http.client.methods.HttpGet;
 import org.apache.http.client.methods.HttpPost;
@@ -388,8 +390,44 @@ class LibConsumerApplicationTests extends CftlibTest {
         assertThat(env.contains(expected), is(true));
         // The refData feature points ExUI's reference data at the runtime, on the S2S port this project sets.
         assertThat(env.contains("SERVICES_PRD_COMMONDATA_API=http://host.docker.internal:7431"), is(true));
+        // CftlibBoot's hearings service: the hearings tab calls this application for NFD's hearings. ExUI has no
+        // variable of its own for DIVORCE, so it goes in NODE_CONFIG. A node started in the container loads the
+        // hearings script through NODE_OPTIONS as ExUI's does, and reads the image's config files as it does. ExUI's
+        // image keeps no config library of its own to ask, as its server bundles it.
+        var hearings = docker("exec", containerId, "node", "-e", "const e = process.env;"
+            + " console.log(e.HEARINGS_JURISDICTIONS.split(',').includes('DIVORCE'),"
+            + " JSON.parse(e.NODE_CONFIG).services.hearings.divorce.serviceApi)");
+        assertThat(hearings.trim(), is("true http://host.docker.internal:4013"));
     }
 
+
+    @Test
+    void exUiShowsTheHearingsTabForTheHearingsServicesJurisdiction() {
+        assumeTrue(!"off".equalsIgnoreCase(System.getenv().getOrDefault("RSE_LIB_XUI", "docker")),
+            "XUI is not running");
+        // ExUI's browser code shows the Hearings tab for the jurisdictions its server lists in its UI configuration,
+        // which it compiles in, and has read that from /external/config/ui/ since EXUI-3967. Asked as a browser holding
+        // a copy already would ask, which would have a 304 rather than the services.
+        var configuration = await()
+            .timeout(Duration.ofMinutes(3))
+            .pollInterval(Duration.ofSeconds(2))
+            .ignoreExceptions()
+            .until(() -> {
+                var request = new HttpGet("http://localhost:3000/external/config/ui/");
+                request.addHeader("If-None-Match", "*");
+                var response = HttpClientBuilder.create().build().execute(request);
+                return response.getStatusLine().getStatusCode() == 200
+                    ? EntityUtils.toString(response.getEntity()) : null;
+            }, body -> body != null);
+
+        var tab = JsonParser.parseString(configuration).getAsJsonObject()
+            .getAsJsonObject("hearingJurisdictionConfig").getAsJsonObject("hearingJurisdictions")
+            .getAsJsonArray(".+");
+        var divorce = tab.asList().stream().map(JsonElement::getAsJsonObject)
+            .filter(variation -> variation.get("jurisdiction").getAsString().equals("DIVORCE"))
+            .findFirst().orElseThrow(() -> new AssertionError("No DIVORCE in " + tab));
+        assertThat(divorce.getAsJsonArray("includeCaseTypes").get(0).getAsString(), is(".+"));
+    }
 
     @SneakyThrows
     private Boolean caseAppearsInSearch() {

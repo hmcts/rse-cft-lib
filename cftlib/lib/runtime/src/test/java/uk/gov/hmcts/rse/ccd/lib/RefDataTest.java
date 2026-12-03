@@ -15,6 +15,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import uk.gov.hmcts.rse.ccd.lib.api.CaseFlag;
+import uk.gov.hmcts.rse.ccd.lib.api.CourtVenue;
+import uk.gov.hmcts.rse.ccd.lib.api.ListValue;
 
 class RefDataTest {
 
@@ -28,11 +31,13 @@ class RefDataTest {
     void setUp() {
         refData = new RefData(root);
         RefData.clearJudges();
+        RefData.clearConfigured();
     }
 
     @AfterEach
     void tearDown() {
         RefData.clearJudges();
+        RefData.clearConfigured();
     }
 
     @Test
@@ -182,6 +187,256 @@ class RefDataTest {
         assertThatThrownBy(() -> RefData.addJudge("nobody@example.com", "1"))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("createIdamUser");
+    }
+
+    @Test
+    void servesTheListsAServiceGaveInTheirOrder() {
+        RefData.setCommonDataList("AAA7", "caseType", List.of(
+            ListValue.of("AAA7-SMALL", "Small Claims", "Hawliadau Bychain")
+                .withChildren("caseSubType", ListValue.of("AAA7-SMALL-SUB", "Small Claims")),
+            ListValue.of("AAA7-FAST", "Fast Track")));
+        RefData.setCommonDataList(null, "HearingChannel", "{\"list_of_values\": [{\"key\": \"INTER\", \"value_en\": "
+            + "\"In Person\", \"lov_order\": 1}]}");
+
+        var caseTypes = refData.listOfValues("caseType", "AAA7", null, null, null, "Y");
+        assertThat(caseTypes).extracting(value -> value.get("key").asText()).containsExactly("AAA7-SMALL", "AAA7-FAST");
+        assertThat(caseTypes.get(0).get("value_cy").asText()).isEqualTo("Hawliadau Bychain");
+        assertThat(caseTypes.get(0).get("lov_order").asInt()).isEqualTo(1);
+        var child = caseTypes.get(0).get("child_nodes").get(0);
+        assertThat(child.get("category_key").asText()).isEqualTo("caseSubType");
+        assertThat(child.get("parent_category").asText()).isEqualTo("caseType");
+        assertThat(child.get("parent_key").asText()).isEqualTo("AAA7-SMALL");
+        assertThat(refData.listOfValues("caseSubType", "AAA7", "caseType", "AAA7-SMALL", null, null)).hasSize(1);
+
+        assertThat(refData.listOfValues("HearingChannel", "AAA7", null, null, null, null))
+            .extracting(value -> value.get("key").asText()).containsExactly("INTER");
+    }
+
+    @Test
+    void servesTheCaseFlagsAServiceGaveInPlaceOfAFile() throws IOException {
+        write("caseflags/AAA7.json", "{\"flags\": [{\"FlagDetails\": [{\"name\": \"From the file\"}]}]}");
+        RefData.setCaseFlags("aaa7", List.of(
+            CaseFlag.category("Party",
+                CaseFlag.flag("PF0002", "Vulnerable user").relevantToHearings().availableExternally(),
+                CaseFlag.category("Reasonable adjustment",
+                    CaseFlag.flag("RA0019", "Step free access").welsh("Mynediad heb risiau"))).welsh("Parti")));
+
+        var party = details(refData.caseFlags("AAA7", null, "Y", null).orElseThrow()).get(0);
+        assertThat(party.get("name").asText()).isEqualTo("Party");
+        assertThat(party.get("isParent").asBoolean()).isTrue();
+        assertThat(party.get("Path")).isEmpty();
+        var vulnerable = party.get("childFlags").get(0);
+        assertThat(vulnerable.get("isParent").asBoolean()).isFalse();
+        assertThat(vulnerable.get("hearingRelevant").asBoolean()).isTrue();
+        assertThat(vulnerable.get("Path").get(0).asText()).isEqualTo("Party");
+        var stepFree = party.get("childFlags").get(1).get("childFlags").get(0);
+        assertThat(stepFree.get("Path")).extracting(JsonNode::asText)
+            .containsExactly("Party", "Reasonable adjustment");
+        assertThat(stepFree.get("name_cy").asText()).isEqualTo("Mynediad heb risiau");
+
+        var external = details(refData.caseFlags("AAA7", null, null, "Y").orElseThrow()).get(0);
+        assertThat(external.get("childFlags")).hasSize(1);
+    }
+
+    @Test
+    void servesAServicesVenuesInPlaceOfTheFilesForTheSameSiteAndCourtType() throws IOException {
+        // As rd-location-ref-api: each row has its own court_venue_id, unrelated to the site's ePIMMS id.
+        write("court-venues.json", """
+            [
+              {"court_venue_id": "40", "epimms_id": "20262", "site_name": "From the file", "court_type_id": "10"},
+              {"court_venue_id": "20262", "epimms_id": "366559", "site_name": "Not Central London",
+               "court_type_id": "10"},
+              {"court_venue_id": "2", "epimms_id": "827534", "site_name": "Aberystwyth", "court_type_id": "10"},
+              {"court_venue_id": "3", "epimms_id": "827534", "site_name": "Aberystwyth", "court_type_id": "18"}
+            ]
+            """);
+        RefData.addCourtVenues(List.of(
+            CourtVenue.of("20262", "Central London", "10").inRegion("1", "London")
+                .at("Thomas More Building", "WC2A 2LL"),
+            CourtVenue.of("20262", "Central London Tribunal", "17"),
+            CourtVenue.of("2", "Site two", "10")));
+        RefData.addCourtVenues("""
+            [{"court_venue_id": "9", "epimms_id": "827534", "site_name": "Aberystwyth, saved", "court_type_id": "18"}]
+            """);
+
+        assertThat(refData.courtVenues(Map.of())).extracting(venue -> venue.get("site_name").asText())
+            .containsExactly("Not Central London", "Aberystwyth", "Central London", "Central London Tribunal",
+                "Site two", "Aberystwyth, saved");
+        assertThat(refData.courtVenues(Map.of("epimms_id", "20262")))
+            .extracting(venue -> venue.get("court_type_id").asText()).containsExactly("10", "17");
+        var london = refData.searchCourtVenues(Map.of("search-string", "wc2a")).get(0);
+        assertThat(london.get("court_name").asText()).isEqualTo("Central London");
+        assertThat(london.get("region").asText()).isEqualTo("London");
+        assertThat(london.get("is_hearing_location").asText()).isEqualTo("Y");
+    }
+
+    @Test
+    void servesEveryRowOfTheFileEvenWithAnIdRepeated() throws IOException {
+        write("court-venues.json", """
+            [
+              {"court_venue_id": "7", "epimms_id": "1", "site_name": "One"},
+              {"court_venue_id": "7", "epimms_id": "2", "site_name": "Two"},
+              {"epimms_id": "3", "site_name": "Three"},
+              {"epimms_id": "4", "site_name": "Four"}
+            ]
+            """);
+
+        assertThat(refData.courtVenues(Map.of())).hasSize(4);
+    }
+
+    @Test
+    void servesTheRegionsTheVenuesName() throws IOException {
+        write("court-venues.json", """
+            [
+              {"epimms_id": "1", "region_id": "7", "region": "Wales"},
+              {"epimms_id": "2", "region_id": "1", "region": "London"},
+              {"epimms_id": "3", "region_id": "1", "region": "London"},
+              {"epimms_id": "4"}
+            ]
+            """);
+        RefData.addCourtVenues(List.of(CourtVenue.of("5", "Glasgow", "17").inRegion("11", "Scotland")));
+
+        assertThat(refData.regions("ALL", null)).extracting(region -> region.get("description").asText())
+            .containsExactly("London", "Wales", "Scotland");
+        assertThat(refData.regions("7", null)).extracting(region -> region.get("region_id").asText())
+            .containsExactly("7");
+        assertThat(refData.regions(null, "london")).extracting(region -> region.get("region_id").asText())
+            .containsExactly("1");
+        assertThat(refData.regions("ALL", null).get(0).get("welsh_description").isNull()).isTrue();
+        assertThat(refData.regions(null, null)).hasSize(3);
+        assertThat(refData.regions("1,11", null)).extracting(region -> region.get("region_id").asText())
+            .containsExactly("1", "11");
+    }
+
+    @Test
+    void givesAVenuesUnsetFieldsAsEmptyText() {
+        RefData.addCourtVenues(List.of(CourtVenue.of("20262", "Central London", "10")));
+
+        var venue = refData.courtVenues(Map.of()).get(0);
+        assertThat(venue.get("region_id").isTextual()).isTrue();
+        assertThat(venue.get("postcode").asText()).isEmpty();
+        assertThat(refData.courtVenues(Map.of("region_id", "null"))).isEmpty();
+    }
+
+    @Test
+    void servesAServicesListInPlaceOfTheFilesList() throws IOException {
+        write("lov/AAA7/HearingType.json", """
+            [{"key": "FROM-FILE", "value_en": "From the file"}]
+            """);
+        write("lov/HearingType.json", """
+            [{"key": "OTHER", "value_en": "Another service's", "service_id": "AAA6"}]
+            """);
+        RefData.setCommonDataList("AAA7", "HearingType", List.of(ListValue.of("AAA7-TRI", "Trial")));
+
+        assertThat(refData.listOfValues("HearingType", "AAA7", null, null, null, null))
+            .extracting(value -> value.get("key").asText()).containsExactly("AAA7-TRI");
+        assertThat(refData.listOfValues("HearingType", "AAA6", null, null, null, null))
+            .extracting(value -> value.get("key").asText()).containsExactly("OTHER");
+    }
+
+    @Test
+    void servesAServicesChildListInPlaceOfTheFilesToo() throws IOException {
+        write("lov/AAA7/caseType.json", """
+            [{"key": "FILE", "value_en": "From the file",
+              "child_nodes": [{"category_key": "caseSubType", "key": "FILE-SUB", "value_en": "File child",
+                               "parent_category": "caseType", "parent_key": "FILE"}]}]
+            """);
+        write("lov/AAA7/caseSubType.json", """
+            [{"key": "FILE-SUB-2", "value_en": "From the child file", "parent_category": "caseType",
+              "parent_key": "FILE"}]
+            """);
+        write("lov/AAA7/HearingType.json", """
+            [{"key": "TRI", "value_en": "Trial",
+              "child_nodes": [{"category_key": "HearingSubType", "key": "TRI-SUB", "value_en": "Kept",
+                               "parent_category": "HearingType", "parent_key": "TRI"}]}]
+            """);
+        RefData.setCommonDataList("AAA7", "caseType", List.of(ListValue.of("AAA7-SMALL", "Small Claims")
+            .withChildren("caseSubType", ListValue.of("AAA7-SMALL-SUB", "Small Claims"))));
+        RefData.setCommonDataList("AAA7", "HearingType", List.of(ListValue.of("AAA7-DIS", "Disposal")));
+
+        assertThat(refData.listOfValues("caseSubType", "AAA7", null, null, null, null))
+            .extracting(value -> value.get("key").asText()).containsExactly("AAA7-SMALL-SUB");
+        assertThat(refData.listOfValues("HearingSubType", "AAA7", null, null, null, null))
+            .extracting(value -> value.get("key").asText()).containsExactly("TRI-SUB");
+    }
+
+    @Test
+    void refusesWhatRdCommondataAndRdLocationWouldNotGive() {
+        assertThatThrownBy(() -> RefData.setCaseFlags("AAA7", "not json")).hasMessageContaining("AAA7's case flags");
+        assertThatThrownBy(() -> RefData.setCaseFlags("AAA7", "")).hasMessageContaining("flags[0].FlagDetails");
+        assertThatThrownBy(() -> RefData.setCaseFlags("AAA7", "{\"FlagDetails\": []}"))
+            .hasMessageContaining("flags[0].FlagDetails");
+        assertThatThrownBy(() -> RefData.setCaseFlags("AAA7", "[\"PF0002\"]")).hasMessageContaining("JSON objects");
+        assertThatThrownBy(() -> RefData.addCourtVenues("{\"epimms_id\": \"1\"}"))
+            .hasMessageContaining("JSON array");
+        assertThatThrownBy(() -> RefData.addCourtVenues("[1, 2]")).hasMessageContaining("JSON objects");
+        assertThatThrownBy(() -> RefData.addCourtVenues("[{\"site_name\": \"No id\"}]"))
+            .hasMessageContaining("epimms_id");
+        assertThatThrownBy(() -> RefData.setCommonDataList("AAA7", "HearingType", "{}"))
+            .hasMessageContaining("list_of_values");
+        assertThatThrownBy(() -> RefData.setCommonDataList("AAA7", "HearingType", "[\"TRI\"]"))
+            .hasMessageContaining("JSON objects");
+        assertThatThrownBy(() -> RefData.setCommonDataList("AAA7", "HearingType",
+            "[{\"category_key\": \"HearingSubChannel\", \"key\": \"TEL\"}]"))
+            .hasMessageContaining("a row of the HearingSubChannel list");
+        assertThatThrownBy(() -> RefData.addCourtVenues("[{\"epimms_id\": \"1\"}] [{\"epimms_id\": \"2\"}]"))
+            .hasMessageContaining("Not one JSON value");
+
+        assertThat(refData.caseFlags("AAA7", null, null, null)).isEmpty();
+        assertThat(refData.courtVenues(Map.of())).isEmpty();
+    }
+
+    @Test
+    void anEmptyListReplacesTheFilesList() throws IOException {
+        write("lov/AAA7/HearingType.json", """
+            [{"key": "TRI", "value_en": "Trial"}]
+            """);
+        write("lov/AAA7/HearingChannel.json", """
+            [{"key": "INTER", "value_en": "In Person"}]
+            """);
+        RefData.setCommonDataList("AAA7", "HearingType", List.of());
+        RefData.setCommonDataList("AAA7", "HearingChannel", "{\"list_of_values\": []}");
+
+        assertThat(refData.listOfValues("HearingType", "AAA7", null, null, null, null)).isEmpty();
+        assertThat(refData.listOfValues("HearingChannel", "AAA7", null, null, null, null)).isEmpty();
+    }
+
+    @Test
+    void forgetsWhatAConfigurerGaveFromAThreadOfItsOwn() {
+        ControlPlane.configure("service", () -> {
+            var thread = new Thread(() -> RefData.addCourtVenues(List.of(CourtVenue.of("1", "One", "10"))));
+            thread.start();
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertThat(refData.courtVenues(Map.of())).hasSize(1);
+
+        // As after a devtools restart with no configurers.
+        ControlPlane.configure("service", () -> { });
+
+        assertThat(refData.courtVenues(Map.of())).isEmpty();
+    }
+
+    @Test
+    void forgetsWhatAnApplicationGaveWhenItConfiguresAgain() {
+        ControlPlane.configure("service", () -> {
+            RefData.setCommonDataList("AAA7", "HearingType", List.of(ListValue.of("TRI", "Trial")));
+            RefData.setCaseFlags("AAA7", List.of(CaseFlag.flag("PF0002", "Vulnerable user")));
+            RefData.addCourtVenues(List.of(CourtVenue.of("1", "One", "10")));
+        });
+        ControlPlane.configure("other", () -> RefData.addCourtVenues(List.of(CourtVenue.of("2", "Two", "10"))));
+        RefData.addCourtVenues(List.of(CourtVenue.of("3", "From a test", "10")));
+
+        // As after a devtools restart, its configurer now giving only one venue.
+        ControlPlane.configure("service", () -> RefData.addCourtVenues(List.of(CourtVenue.of("4", "Four", "10"))));
+
+        assertThat(refData.listOfValues("HearingType", "AAA7", null, null, null, null)).isEmpty();
+        assertThat(refData.caseFlags("AAA7", null, null, null)).isEmpty();
+        assertThat(refData.courtVenues(Map.of())).extracting(venue -> venue.get("site_name").asText())
+            .containsExactly("Two", "From a test", "Four");
     }
 
     private static List<JsonNode> details(JsonNode response) {

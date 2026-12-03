@@ -45,6 +45,8 @@ public class LibRunner {
         setConfigProperties(Arrays.asList(args));
         // Consumers may also launch plain Java support processes. Only applications with the agent report ready.
         ControlPlane.expectApps(supervisedApps(Arrays.asList(args)));
+        // Before anything starts, since the runtime reads it as it starts ExUI and the Service Bus emulator.
+        BootConfig.set(BootConfig.load(Arrays.asList(args), Features.enabled(getenv())));
         var threads = new ArrayList<Thread>();
         {
             var runtime = args[0];
@@ -301,8 +303,7 @@ public class LibRunner {
             return null;
         }
         var placeholder = Pattern.compile("\\$\\{" + Pattern.quote(setting) + ":([^}]*)}");
-        var lines = Files.readAllLines(manifest.get().toPath());
-        var urls = lines.stream().skip(1).map(LibRunner::toURL).toArray(URL[]::new);
+        var urls = classpath(manifest.get().getPath());
         // Service manifests may contain Maven jars, Gradle-cached jars or local-project resource directories.
         // No parent: only inspect this service's classpath, not the bootstrapper's resources.
         try (var resources = new URLClassLoader(urls, null)) {
@@ -334,11 +335,20 @@ public class LibRunner {
         return (int) manifests.stream().skip(1).filter(LibRunner::reportsReady).count();
     }
 
+    /**
+     * The classpath a manifest lists, after its first line, which is the main class.
+     */
+    @SneakyThrows
+    static URL[] classpath(String manifest) {
+        return Files.readAllLines(Path.of(manifest)).stream().skip(1)
+            .filter(line -> !line.isBlank())
+            .map(LibRunner::toURL)
+            .toArray(URL[]::new);
+    }
+
     @SneakyThrows
     private static boolean reportsReady(String manifest) {
-        var urls = Files.readAllLines(Path.of(manifest)).stream().skip(1)
-            .map(LibRunner::toURL).toArray(URL[]::new);
-        try (var resources = new URLClassLoader(urls, null)) {
+        try (var resources = new URLClassLoader(classpath(manifest), null)) {
             return resources.findResource("uk/gov/hmcts/rse/ccd/lib/LibAgent.class") != null;
         }
     }
@@ -428,7 +438,7 @@ public class LibRunner {
     }
 
     @SneakyThrows
-    private static URL toURL(String s) {
+    static URL toURL(String s) {
         return new File(s).toURI().toURL();
     }
 }

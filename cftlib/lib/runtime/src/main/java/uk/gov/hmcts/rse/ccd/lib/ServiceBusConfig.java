@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -16,6 +17,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import lombok.SneakyThrows;
+import uk.gov.hmcts.rse.ccd.lib.api.HearingsService;
 
 /**
  * The Azure Service Bus emulator's Config.json, which declares every queue, topic and subscription up front.
@@ -25,6 +27,10 @@ import lombok.SneakyThrows;
  * the services they run, such as HMC's for hmc, ahead of those. A queue, topic or subscription declared twice keeps
  * its first declaration, but a topic gets the subscriptions of every declaration, so a service can subscribe to a
  * topic another declares.
+ *
+ * <p>Each hearings service a {@code CFTLibBootConfigurer} adds gets its subscription to HMC's hmc-to-cft topic, which
+ * receives the updates for its HMCTS service ids. It is declared ahead of the build's files, so it wins over a file's
+ * subscription of the same name.
  */
 public class ServiceBusConfig {
     // The emulator supports a single namespace with this name.
@@ -49,6 +55,10 @@ public class ServiceBusConfig {
                 }
             }
         }
+        // Ahead of the build's files, so a file that declares the same subscription can't drop its filter.
+        if (features.contains("hmc")) {
+            namespaces.add(hearingsSubscriptions(BootConfig.get().hearingsServices()));
+        }
         // A build's entities only matter when the emulator runs, so a missing or invalid file only fails those boots.
         for (var path : enabled(env) ? sources(env) : List.<String>of()) {
             namespaces.add(JsonParser.parseString(Files.readString(Path.of(path), StandardCharsets.UTF_8)));
@@ -56,6 +66,40 @@ public class ServiceBusConfig {
         Files.createDirectories(file.getParent());
         Files.writeString(file, new GsonBuilder().setPrettyPrinting().create().toJson(config(namespaces)),
             StandardCharsets.UTF_8);
+    }
+
+    /**
+     * The subscriptions hearings services read HMC's updates from, as an environment filters them by service id.
+     */
+    static JsonObject hearingsSubscriptions(List<HearingsService> services) {
+        var subscriptions = new JsonArray();
+        for (var service : services) {
+            var ids = service.serviceIds().stream()
+                .map(id -> "'" + id.replace("'", "''") + "'")
+                .collect(Collectors.joining(","));
+            var filter = new JsonObject();
+            filter.addProperty("SqlExpression", "hmctsServiceId IN (" + ids + ")");
+            var properties = new JsonObject();
+            properties.addProperty("FilterType", "Sql");
+            properties.add("SqlFilter", filter);
+            var rule = new JsonObject();
+            rule.addProperty("Name", "service-ids");
+            rule.add("Properties", properties);
+            var rules = new JsonArray();
+            rules.add(rule);
+            var subscription = new JsonObject();
+            subscription.addProperty("Name", service.subscription());
+            subscription.add("Rules", rules);
+            subscriptions.add(subscription);
+        }
+        var topic = new JsonObject();
+        topic.addProperty("Name", Hearings.HMC_TO_CFT_TOPIC);
+        topic.add("Subscriptions", subscriptions);
+        var topics = new JsonArray();
+        topics.add(topic);
+        var namespace = new JsonObject();
+        namespace.add("Topics", topics);
+        return namespace;
     }
 
     static List<String> sources(Map<String, String> env) {
