@@ -19,13 +19,19 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Runs the script ExUI loads for hearings services in node, against a stand-in for ExUI: its config files, and a
- * server that answers /external/configuration-ui as ExUI's does. By default that is one end with nothing sending the
- * headers first; with compression turned on, it is through middleware that sends the headers first, compressed when
- * asked, and in more than one write.
+ * server that answers for its UI configuration as ExUI's does, at /external/config/ui, which the browser reads, and
+ * /external/configuration-ui, with an ETag and a 304 when the client has that copy already. By default it answers in
+ * one end with nothing sending the headers first; with compression turned on, it is through middleware that sends the
+ * headers first, compressed when asked, and in more than one write.
  */
 class XuiHearingsPreloadTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    // Where ExUI answers for its UI configuration: the path the browser reads since EXUI-3967, the older one, and the
+    // forms Express matches them in.
+    private static final List<String> CONFIGURATION_UI = List.of("/external/config/ui/", "/external/config/ui",
+        "/external/configuration-ui", "/external/configuration-ui/", "/External/Config/UI/?v=1");
+    private static final String NOT_CONFIGURATION_UI = "/external/config/ui-other";
 
     // Starts a child process as ExUI's start script does, then asks for the UI configuration as the browser does.
     private static final String SERVER = """
@@ -57,8 +63,15 @@ class XuiHearingsPreloadTest {
           };
         }
         const compressed = process.env.STAND_IN_COMPRESSION === 'true';
+        const etag = 'W/"without-the-hearings-services"';
         const server = http.createServer((req, res) => {
           res.setHeader('Content-Type', 'application/json');
+          res.setHeader('ETag', etag);
+          if (req.headers['if-none-match'] === etag) {
+            res.statusCode = 304;
+            res.end();
+            return;
+          }
           if (!compressed) {
             res.end(configuration, 'utf8');
             return;
@@ -73,33 +86,48 @@ class XuiHearingsPreloadTest {
           res.write(body.subarray(0, 10));
           res.end(body.subarray(10));
         });
-        server.listen(0, () => {
+        // Each as a browser holding the copy without the hearings services would ask for it.
+        function get(path) {
+          return new Promise((resolve, reject) => {
+            http.get({port: server.address().port, path,
+                      headers: {'accept-encoding': 'gzip', 'if-none-match': etag}}, (res) => {
+              const chunks = [];
+              res.on('data', (c) => chunks.push(c));
+              res.on('end', () => {
+                const body = Buffer.concat(chunks).toString();
+                resolve({
+                  path,
+                  status: res.statusCode,
+                  encoding: res.headers['content-encoding'] || null,
+                  length: Number(res.headers['content-length']),
+                  bodyLength: Buffer.byteLength(body),
+                  body: body ? JSON.parse(body) : null
+                });
+              });
+            }).on('error', reject);
+          });
+        }
+        server.listen(0, async () => {
           const child = execFileSync(process.execPath,
             ['-e', 'console.log(process.env.HEARINGS_JURISDICTIONS + "|" + process.env.NODE_CONFIG)']).toString();
-          http.get({port: server.address().port, path: '/external/configuration-ui',
-                    headers: {'accept-encoding': 'gzip'}}, (res) => {
-            const chunks = [];
-            res.on('data', (c) => chunks.push(c));
-            res.on('end', () => {
-              const body = Buffer.concat(chunks).toString();
-              console.log(JSON.stringify({
-                jurisdictions: process.env.HEARINGS_JURISDICTIONS,
-                civil: process.env.SERVICES_HEARINGS_COMPONENT_API_CIVIL,
-                ia: process.env.SERVICES_HEARINGS_COMPONENT_API_IAC,
-                nodeConfig: process.env.NODE_CONFIG,
-                child: child.trim(),
-                encoding: res.headers['content-encoding'] || null,
-                status: res.statusCode,
-                length: Number(res.headers['content-length']),
-                bodyLength: Buffer.byteLength(body),
-                body: JSON.parse(body)
-              }));
-              server.close();
-            });
-          }).on('error', (e) => {
+          try {
+            const responses = [];
+            for (const path of JSON.parse(process.env.STAND_IN_PATHS)) {
+              responses.push(await get(path));
+            }
+            console.log(JSON.stringify({
+              jurisdictions: process.env.HEARINGS_JURISDICTIONS,
+              civil: process.env.SERVICES_HEARINGS_COMPONENT_API_CIVIL,
+              ia: process.env.SERVICES_HEARINGS_COMPONENT_API_IAC,
+              nodeConfig: process.env.NODE_CONFIG,
+              child: child.trim(),
+              responses
+            }));
+          } catch (e) {
             console.error(e.message);
             process.exit(1);
-          });
+          }
+          server.close();
         });
         """;
 
@@ -124,17 +152,28 @@ class XuiHearingsPreloadTest {
         assertThat(String.join("\n", output.stderr()))
             .contains("SERVICES_HEARINGS_COMPONENT_API_IAC is set to http://set-by-the-build");
 
-        assertThat(result.get("status").asInt()).isEqualTo(200);
-        assertThat(result.get("encoding").isNull()).isTrue();
-        assertThat(result.get("length").asInt()).isEqualTo(result.get("bodyLength").asInt());
-        var tab = result.at("/body/hearingJurisdictionConfig/hearingJurisdictions/.+");
-        assertThat(tab).extracting(variation -> variation.get("jurisdiction").asText())
-            .containsExactly("SSCS", "CIVIL", "CIVIL", "IA", "DIVORCE");
-        // ExUI's own entry for CIVIL is kept, and the service's adds its other case types.
-        assertThat(tab.get(1).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly("CIVIL");
-        assertThat(tab.get(2).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly(".+");
-        assertThat(tab.get(4).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly(".+");
-        assertThat(result.at("/body/hearingJurisdictionConfig/hearingAmendment/.+")).isEmpty();
+        var responses = result.get("responses");
+        assertThat(responses).hasSize(CONFIGURATION_UI.size() + 1);
+        for (var response : responses) {
+            var path = response.get("path").asText();
+            if (!CONFIGURATION_UI.contains(path)) {
+                // Any other response is left as it is.
+                assertThat(response.get("status").asInt()).as(path).isEqualTo(304);
+                continue;
+            }
+            // Not a 304 to the copy without the services, nor compressed, so the script could add to it.
+            assertThat(response.get("status").asInt()).as(path).isEqualTo(200);
+            assertThat(response.get("encoding").isNull()).as(path).isTrue();
+            assertThat(response.get("length").asInt()).as(path).isEqualTo(response.get("bodyLength").asInt());
+            var tab = response.at("/body/hearingJurisdictionConfig/hearingJurisdictions/.+");
+            assertThat(tab).extracting(variation -> variation.get("jurisdiction").asText()).as(path)
+                .containsExactly("SSCS", "CIVIL", "CIVIL", "IA", "DIVORCE");
+            // ExUI's own entry for CIVIL is kept, and the service's adds its other case types.
+            assertThat(tab.get(1).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly("CIVIL");
+            assertThat(tab.get(2).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly(".+");
+            assertThat(tab.get(4).get("includeCaseTypes")).extracting(JsonNode::asText).containsExactly(".+");
+            assertThat(response.at("/body/hearingJurisdictionConfig/hearingAmendment/.+")).isEmpty();
+        }
     }
 
     @Test
@@ -178,6 +217,9 @@ class XuiHearingsPreloadTest {
         var process = new ProcessBuilder("node", "server.js").directory(dir.toFile());
         process.environment().put("NODE_OPTIONS", "--require \"" + preload + "\"");
         process.environment().put("STAND_IN_COMPRESSION", String.valueOf(compression));
+        var paths = new ArrayList<>(CONFIGURATION_UI);
+        paths.add(NOT_CONFIGURATION_UI);
+        process.environment().put("STAND_IN_PATHS", MAPPER.writeValueAsString(paths));
         process.environment().put("CFTLIB_HEARINGS_SERVICES", """
             [{"jurisdiction": "CIVIL", "serviceApi": "http://jvm:4000"},
              {"jurisdiction": "IA", "serviceApi": "http://jvm:4001"},

@@ -8,14 +8,21 @@
 //  - services.hearings.<jurisdiction>.serviceApi, through the variable ExUI's custom-environment-variables.json names
 //    for it, or NODE_CONFIG for a jurisdiction it names none for. A value the build already set, in that variable or
 //    in NODE_CONFIG, wins;
-//  - the jurisdiction in hearingJurisdictionConfig, which /external/configuration-ui gives the browser and which
+//  - the jurisdiction in hearingJurisdictionConfig, which ExUI's UI configuration gives the browser and which
 //    decides whether the Hearings tab shows. ExUI builds it from a list compiled into its server, so this adds to the
 //    response.
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
 
-const CONFIGURATION_UI = '/external/configuration-ui';
+// Where ExUI serves its UI configuration: the browser reads /external/config/ui/ (EXUI-3967), and the older path is
+// kept for backwards compatibility. Express matches either with or without a trailing slash, and in any case.
+const CONFIGURATION_UI_PATHS = ['/external/config/ui', '/external/configuration-ui'];
+
+function configurationUiPath(url) {
+  const pathname = String(url).split('?')[0].replace(/\/+$/, '').toLowerCase();
+  return CONFIGURATION_UI_PATHS.includes(pathname) ? pathname : null;
+}
 const services = JSON.parse(process.env.CFTLIB_HEARINGS_SERVICES || '[]').map((service) => ({
   jurisdiction: String(service.jurisdiction).toUpperCase(),
   serviceApi: service.serviceApi,
@@ -153,11 +160,14 @@ function chunk(data, encoding) {
   return Buffer.isBuffer(data) ? data : Buffer.from(data, typeof encoding === 'string' ? encoding : 'utf8');
 }
 
-// Holds the response back until it ends, to add to it. Asked uncompressed, so it can be read. Its headers are held
-// back too: middleware such as compression wraps the response after this does, and sends the headers before passing
-// the body on, which would send the length of the body before it is added to.
-function rewriteConfigurationUi(req, res) {
+// Holds the response back until it ends, to add to it. Asked uncompressed, so it can be read, and unconditionally, so
+// a 304 can't leave the browser with a copy it cached without the hearings services. Its headers are held back too:
+// middleware such as compression wraps the response after this does, and sends the headers before passing the body
+// on, which would send the length of the body before it is added to.
+function rewriteConfigurationUi(req, res, where) {
   delete req.headers['accept-encoding'];
+  delete req.headers['if-none-match'];
+  delete req.headers['if-modified-since'];
   const chunks = [];
   const end = res.end;
   const writeHead = res.writeHead;
@@ -199,11 +209,11 @@ function rewriteConfigurationUi(req, res) {
         if (addJurisdictions(configuration)) {
           body = Buffer.from(JSON.stringify(configuration), 'utf8');
         } else {
-          warn(CONFIGURATION_UI + ' has no hearingJurisdictionConfig.hearingJurisdictions, so the Hearings tab '
+          warn(where + ' has no hearingJurisdictionConfig.hearingJurisdictions, so the Hearings tab '
             + 'shows only for the jurisdictions ExUI lists.');
         }
       } catch (e) {
-        warn('could not add the hearings services to ' + CONFIGURATION_UI + ': ' + e.message);
+        warn('could not add the hearings services to ' + where + ': ' + e.message);
       }
     }
     ended = true;
@@ -228,11 +238,12 @@ if (services.length > 0) {
   }
   const emit = http.Server.prototype.emit;
   http.Server.prototype.emit = function (event, req, res) {
-    if (event === 'request' && req.method === 'GET' && req.url.split('?')[0] === CONFIGURATION_UI) {
-      rewriteConfigurationUi(req, res);
+    const where = event === 'request' && req.method === 'GET' ? configurationUiPath(req.url) : null;
+    if (where) {
+      rewriteConfigurationUi(req, res, where);
     }
     return emit.apply(this, arguments);
   };
 }
 
-module.exports = { addJurisdictions, configureEnvironment };
+module.exports = { addJurisdictions, configurationUiPath, configureEnvironment };

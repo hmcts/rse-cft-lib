@@ -405,14 +405,17 @@ class LibConsumerApplicationTests extends CftlibTest {
     void exUiShowsTheHearingsTabForTheHearingsServicesJurisdiction() {
         assumeTrue(!"off".equalsIgnoreCase(System.getenv().getOrDefault("RSE_LIB_XUI", "docker")),
             "XUI is not running");
-        // ExUI's browser code shows the Hearings tab for the jurisdictions its server lists here, which it compiles in.
+        // ExUI's browser code shows the Hearings tab for the jurisdictions its server lists in its UI configuration,
+        // which it compiles in, and has read that from /external/config/ui/ since EXUI-3967. Asked as a browser holding
+        // a copy already would ask, which would have a 304 rather than the services.
         var configuration = await()
             .timeout(Duration.ofMinutes(3))
             .pollInterval(Duration.ofSeconds(2))
             .ignoreExceptions()
             .until(() -> {
-                var response = HttpClientBuilder.create().build()
-                    .execute(new HttpGet("http://localhost:3000/external/configuration-ui"));
+                var request = new HttpGet("http://localhost:3000/external/config/ui/");
+                request.addHeader("If-None-Match", "*");
+                var response = HttpClientBuilder.create().build().execute(request);
                 return response.getStatusLine().getStatusCode() == 200
                     ? EntityUtils.toString(response.getEntity()) : null;
             }, body -> body != null);
