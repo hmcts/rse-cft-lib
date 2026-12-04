@@ -194,7 +194,8 @@ public class CftLibPluginTest {
             .containsEntry("OIDC_ISSUER_WEB_PUBLIC", "https://idam-web-public.aat.platform.hmcts.net/o")
             .containsEntry("OIDC_ISSUER_HMCTS_ACCESS", "https://hmcts-access.aat.platform.hmcts.net/o")
             .containsEntry("IDAM_SECURITY_ALLOWED_ISSUER_0", CftlibExec.AAT_FORGEROCK_ISSUER)
-            .containsEntry("IDAM_SECURITY_ALLOWED_ISSUER_1", "https://hmcts-access.aat.platform.hmcts.net/o");
+            .containsEntry("IDAM_SECURITY_ALLOWED_ISSUER_1", "https://hmcts-access.aat.platform.hmcts.net/o")
+            .containsEntry("IDAM_SECURITY_ALLOWED_ISSUER_2", "https://idam-web-public.aat.platform.hmcts.net/o");
         assertThat(CftlibExec.AAT_FORGEROCK_ISSUER).contains("idam-aat2.internal:8443/openam/oauth2/realms/root");
     }
 
@@ -252,7 +253,7 @@ public class CftLibPluginTest {
                 "RSE_LIB_SERVICEBUS", "RSE_LIB_FEATURES", "RSE_LIB_AUTH_MODE", "OIDC_ISSUER",
                 "RSE_LIB_OIDC_ISSUER_FORGEROCK",
                 "OIDC_ISSUER_WEB_PUBLIC", "OIDC_ISSUER_HMCTS_ACCESS", "IDAM_SECURITY_ALLOWED_ISSUER_0",
-                "IDAM_SECURITY_ALLOWED_ISSUER_1"));
+                "IDAM_SECURITY_ALLOWED_ISSUER_1", "IDAM_SECURITY_ALLOWED_ISSUER_2"));
         return task;
     }
 

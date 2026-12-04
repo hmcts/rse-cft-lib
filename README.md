@@ -677,8 +677,8 @@ users: each feature signs in as an AAT account you name, and the boot fails at o
 With AAT auth cftlib also tells the services which token issuers to accept, as AAT deploys them: for `hmc`,
 `OIDC_ISSUER` and, for the HMI inbound adapter, `RSE_LIB_OIDC_ISSUER_FORGEROCK` (`https://forgerock-am.service.core-compute-idam-aat2.internal:8443/openam/oauth2/realms/root/realms/hmcts`),
 `OIDC_ISSUER_WEB_PUBLIC` (`https://idam-web-public.aat.platform.hmcts.net/o`) and `OIDC_ISSUER_HMCTS_ACCESS`
-(`https://hmcts-access.aat.platform.hmcts.net/o`); for `wa`, `IDAM_SECURITY_ALLOWED_ISSUER_0` and `_1` (the realm and
-hmcts-access). A value already in the environment, such as AAT's, wins. With AAT auth ExUI also calls the local
+(`https://hmcts-access.aat.platform.hmcts.net/o`); for `wa`, `IDAM_SECURITY_ALLOWED_ISSUER_0` to `_2` (the realm,
+hmcts-access and web public). A value already in the environment, such as AAT's, wins. With AAT auth ExUI also calls the local
 hearing service when `hmc` is on, and the local task API when `wa` is on, unless the build sets
 `XUI_SERVICES_HMC_HEARINGS_COMPONENT_API` or `SERVICES_WORK_ALLOCATION_TASK_API`. The id lookup for the
 HMC user retries for five minutes while IDAM is unavailable, and fails at once when IDAM refuses the user or client.

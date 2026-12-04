@@ -117,7 +117,7 @@ public class Hearings {
     }
 
     private final CFTLibApiImpl api;
-    private final HttpClient http = idamClient();
+    private final HttpClient http = TokenSupport.client();
     private final Gson gson = new Gson();
 
     private Hearings(CFTLibApiImpl api) {
@@ -159,7 +159,7 @@ public class Hearings {
                 api.createIdamUser(user.username(), "caseworker", "hearing-manager");
                 userId = idamUserId(user.username());
             } else {
-                userId = lookUpUserId(idamClient(), idamUrl, user, SystemUsers.hmcClient(env));
+                userId = lookUpUserId(TokenSupport.client(), idamUrl, user, SystemUsers.hmcClient(env));
             }
             // HMC checks its callers' organisational role assignments. With no attributes this one covers every
             // jurisdiction and case type. With AAT auth the user is an account cftlib does not own, whose other role
@@ -490,7 +490,9 @@ public class Hearings {
      */
     static String idamUrl(Map<String, String> env) {
         if (SystemUsers.localAuth(env)) {
-            return "http://localhost:5062";
+            // CftlibExec sets IDAM_API_URL as a placeholder over this, which is no address until Spring resolves it.
+            var simulator = env.get("IDAM_SIMULATOR_BASE_URL");
+            return simulator == null || simulator.isBlank() ? "http://localhost:5062" : simulator.trim();
         }
         var url = System.getProperty("IDAM_API_URL", env.get("IDAM_API_URL"));
         return url == null || url.isBlank() ? "https://idam-api.aat.platform.hmcts.net" : url.trim();
@@ -533,12 +535,7 @@ public class Hearings {
     }
 
     static String s2sUrl(Map<String, String> env) {
-        var url = System.getProperty("S2S_URL", env.get("S2S_URL"));
-        if (url == null || url.isBlank()) {
-            throw new IllegalStateException("S2S_URL, the service auth provider to lease the inbound adapter's "
-                + "service token from, is needed with authMode = AuthMode.AAT.");
-        }
-        return url.trim();
+        return SystemUsers.s2sUrl(env);
     }
 
     /**
@@ -565,14 +562,6 @@ public class Hearings {
         }
     }
 
-    static HttpClient idamClient() {
-        return TokenSupport.client();
-    }
-
-    static boolean refused(int status) {
-        return TokenSupport.refused(status);
-    }
-
     @SneakyThrows
     private static String userInfoId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
                                      SystemUsers.Credentials client) {
@@ -586,7 +575,7 @@ public class Hearings {
         var status = response.statusCode();
         if (status != 200) {
             var message = "IDAM would not say who " + user.username() + " is: " + status;
-            throw refused(status) ? new IdamRefusedException(message) : new IllegalStateException(message);
+            throw TokenSupport.refused(status) ? new IdamRefusedException(message) : new IllegalStateException(message);
         }
         var id = TokenSupport.parseObject(response.body()).get("uid");
         if (id == null) {
@@ -594,11 +583,6 @@ public class Hearings {
                 + "assignments are made against.");
         }
         return id.toString();
-    }
-
-    static String passwordToken(HttpClient http, String idamUrl, SystemUsers.Credentials user,
-                                SystemUsers.Credentials client) {
-        return fetchPasswordToken(http, idamUrl, user, client).value();
     }
 
     /**
@@ -632,7 +616,7 @@ public class Hearings {
         if (token == null) {
             var message = "IDAM gave no token for " + user.username() + ": " + status;
             var hint = ". Check the user's password and the IDAM client's id and secret.";
-            throw status == 200 || refused(status)
+            throw status == 200 || TokenSupport.refused(status)
                 ? new IdamRefusedException(message + hint)
                 : new IllegalStateException(message);
         }

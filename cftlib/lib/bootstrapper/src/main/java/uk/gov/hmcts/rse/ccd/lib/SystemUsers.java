@@ -70,6 +70,21 @@ public final class SystemUsers {
         return secret.trim();
     }
 
+    /**
+     * The service auth provider the inbound adapter's service token is leased from. Null with the simulator.
+     */
+    public static String s2sUrl(Map<String, String> env) {
+        if (localAuth(env)) {
+            return null;
+        }
+        var url = System.getProperty("S2S_URL", env.get("S2S_URL"));
+        if (url == null || url.isBlank()) {
+            throw new IllegalStateException("The hmc feature needs S2S_URL, the service auth provider to lease the "
+                + "inbound adapter's service token from, with authMode = AuthMode.AAT.");
+        }
+        return url.trim();
+    }
+
     private static Credentials resolve(Map<String, String> env, String feature, String usernameVariable,
                                        String passwordVariable, Credentials local) {
         if (localAuth(env)) {

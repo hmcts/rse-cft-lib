@@ -196,10 +196,10 @@ class SystemUsersTest {
                 server.stop(0);
             }
         }
-        assertThat(Hearings.refused(401)).isTrue();
-        assertThat(Hearings.refused(408)).isFalse();
-        assertThat(Hearings.refused(429)).isFalse();
-        assertThat(Hearings.refused(503)).isFalse();
+        assertThat(TokenSupport.refused(401)).isTrue();
+        assertThat(TokenSupport.refused(408)).isFalse();
+        assertThat(TokenSupport.refused(429)).isFalse();
+        assertThat(TokenSupport.refused(503)).isFalse();
     }
 
     @Test
@@ -292,6 +292,23 @@ class SystemUsersTest {
     }
 
     @Test
+    void stopsRetryingWhenInterrupted() {
+        Thread.currentThread().interrupt();
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            assertThatThrownBy(() -> TokenSupport.retrying("failed", java.time.Duration.ofSeconds(30),
+                java.time.Duration.ofSeconds(5), () -> {
+                    attempts.incrementAndGet();
+                    throw new java.io.IOException("down");
+                })).isInstanceOf(IllegalStateException.class).hasMessageContaining("interrupted");
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(attempts.get()).isEqualTo(1);
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
     void needsTheInboundAdaptersServiceAuthSecretOnlyWithAatAuth() {
         assertThat(SystemUsers.hmiInboundAdapterS2sSecret(LOCAL)).isNull();
         assertThat(SystemUsers.hmiInboundAdapterS2sSecret(Map.of("IDAM_KEY_HMI_INBOUND_ADAPTER", " abc ")))
@@ -299,6 +316,7 @@ class SystemUsersTest {
         assertThatThrownBy(() -> SystemUsers.hmiInboundAdapterS2sSecret(Map.of()))
             .isInstanceOf(IllegalStateException.class).hasMessageContaining("IDAM_KEY_HMI_INBOUND_ADAPTER");
         assertThatThrownBy(() -> Hearings.s2sUrl(Map.of())).hasMessageContaining("S2S_URL");
+        assertThat(SystemUsers.s2sUrl(LOCAL)).isNull();
         assertThat(Hearings.s2sUrl(Map.of("S2S_URL", "http://s2s"))).isEqualTo("http://s2s");
     }
 
@@ -391,6 +409,8 @@ class SystemUsersTest {
     @Test
     void signsInToTheSimulatorWithLocalAuthAndToIdamApiUrlWithout() {
         assertThat(Hearings.idamUrl(LOCAL)).isEqualTo("http://localhost:5062");
+        assertThat(Hearings.idamUrl(Map.of("RSE_LIB_AUTH-MODE", "localAuth", "IDAM_SIMULATOR_BASE_URL", "http://sim:5062",
+            "IDAM_API_URL", "${IDAM_SIMULATOR_BASE_URL:http://localhost:5062}"))).isEqualTo("http://sim:5062");
         assertThat(Hearings.idamUrl(Map.of("IDAM_API_URL", "https://idam.example"))).isEqualTo("https://idam.example");
         assertThat(Hearings.idamUrl(Map.of())).isEqualTo("https://idam-api.aat.platform.hmcts.net");
     }

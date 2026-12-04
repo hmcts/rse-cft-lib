@@ -38,11 +38,11 @@ insert into role_assignment
       attributes jsonb,
       authorisations text[]
     )
-  -- Optionally leave an assignment the actor already has, so a user cftlib does not own keeps everything else.
+  -- Optionally leave an assignment the actor already has, attributes included, so a user cftlib does not own keeps everything else.
   where not (coalesce(skipExisting::boolean, false) and exists (
     select 1 from role_assignment ra
     where ra.actor_id = rows.actor_id and ra.role_type = r."roleType" and ra.role_name = r."roleName"
-      and ra.grant_type = r."grantType"))
+      and ra.grant_type = r."grantType" and ra.attributes = r.attributes))
   returning actor_id
 )
 insert into actor_cache_control

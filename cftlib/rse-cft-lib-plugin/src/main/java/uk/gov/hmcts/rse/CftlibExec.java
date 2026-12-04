@@ -205,6 +205,7 @@ public class CftlibExec extends JavaExec {
         if (features.contains(Feature.wa)) {
             defaultTo("IDAM_SECURITY_ALLOWED_ISSUER_0", AAT_FORGEROCK_ISSUER);
             defaultTo("IDAM_SECURITY_ALLOWED_ISSUER_1", AAT_ACCESS_ISSUER);
+            defaultTo("IDAM_SECURITY_ALLOWED_ISSUER_2", AAT_WEB_PUBLIC_ISSUER);
         }
     }
 

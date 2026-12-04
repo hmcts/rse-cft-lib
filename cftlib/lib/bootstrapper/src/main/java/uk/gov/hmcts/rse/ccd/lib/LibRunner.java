@@ -156,6 +156,7 @@ public class LibRunner {
             System.setProperty("RSE_LIB_HMC_SYSTEM_USERNAME", hmc.username());
             System.setProperty("RSE_LIB_HMC_SYSTEM_PASSWORD", hmc.password());
             SystemUsers.hmiInboundAdapterS2sSecret(env);
+            SystemUsers.s2sUrl(env);
             var client = SystemUsers.hmcClient(env);
             // The inbound adapter signs the user in with this client. With the simulator it keeps its own, which the
             // simulator accepts.

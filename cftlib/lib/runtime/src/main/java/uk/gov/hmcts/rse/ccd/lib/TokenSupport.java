@@ -81,12 +81,20 @@ final class TokenSupport {
                 return attempt.get();
             } catch (RefusedException e) {
                 throw e;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(failure + ": interrupted", e);
             } catch (Exception e) {
                 if (System.nanoTime() + delay.toNanos() > deadline) {
                     throw new IllegalStateException(failure + " within " + timeout + ": " + e.getMessage(), e);
                 }
                 System.out.println("**** Cftlib is waiting, as " + failure + ": " + e.getMessage());
-                TimeUnit.MILLISECONDS.sleep(delay.toMillis());
+                try {
+                    TimeUnit.MILLISECONDS.sleep(delay.toMillis());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(failure + ": interrupted while waiting to retry", interrupted);
+                }
                 delay = delay.multipliedBy(2).compareTo(Duration.ofSeconds(10)) > 0
                     ? Duration.ofSeconds(10) : delay.multipliedBy(2);
             }
