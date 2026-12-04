@@ -126,6 +126,7 @@ public class CftlibExec extends JavaExec {
 
             environment("CASE_DOCUMENT_AM_URL", "http://localhost:4455");
 
+            environment("RSE_LIB_IDAM_OIDC_URL", "${IDAM_API_URL}");
             environment("OIDC_ISSUER", "${IDAM_API_URL}");
             environment("IDAM_SECURITY_ALLOWED_ISSUER_0", "${IDAM_API_URL}/o");
             environment("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI",
@@ -133,9 +134,8 @@ public class CftlibExec extends JavaExec {
         } else {
             // AAT
             fetchAndSetAATSecrets();
-            environment("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI",
-                AAT_IDAM_OIDC_URL + "/o");
             setAatIssuers();
+            environment("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI", "${RSE_LIB_IDAM_OIDC_URL}/o");
         }
     }
 
@@ -192,7 +192,7 @@ public class CftlibExec extends JavaExec {
     static final String AAT_FORGEROCK_ISSUER = "https://forgerock-am.service.core-compute-idam-aat2.internal:8443"
         + "/openam/oauth2/realms/root/realms/hmcts";
     static final String AAT_IDAM_OIDC_URL = "https://idam-web-public.aat.platform.hmcts.net";
-    static final String AAT_WEB_PUBLIC_ISSUER = "https://idam-web-public.aat.platform.hmcts.net/o";
+    static final String AAT_WEB_PUBLIC_ISSUER = AAT_IDAM_OIDC_URL + "/o";
     static final String AAT_ACCESS_ISSUER = "https://hmcts-access.aat.platform.hmcts.net/o";
 
     void setAatIssuers() {
