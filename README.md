@@ -343,7 +343,7 @@ tasks.withType(uk.gov.hmcts.rse.CftlibExec) {
 
 #### IDAM & S2S
 
-Use either AAT's IDAM & S2S or local simulators, configurable via the ```authMode``` gradle task property.
+Use either AAT's IDAM & S2S or local simulators, configurable via the ```authMode``` gradle task property. Setting `RSE_LIB_AUTH_MODE` to `local` or `aat` in the environment overrides it for the run, so a deployment can choose without editing the build script.
 
 ##### Local
 
@@ -671,6 +671,16 @@ users: each feature signs in as an AAT account you name, and the boot fails at o
 | `RSE_LIB_WA_SYSTEM_USERNAME`, `RSE_LIB_WA_SYSTEM_PASSWORD` | `wa` | WA's system user, `wa-system-user` in the WA key vault. It needs the roles WA's own AAT user has, `caseworker-wa-task-configuration` and the services' system update roles, in AAT IDAM. `RSE_LIB_WA_SYSTEM_USER_ROLES` is not used |
 | `RSE_LIB_HMC_SYSTEM_USERNAME`, `RSE_LIB_HMC_SYSTEM_PASSWORD` | `hmc` | An AAT user with the `caseworker` and `hearing-manager` roles. The inbound adapter calls the hearing service as it, and cftlib gives it the `hearing-manager` organisational role assignment under the id AAT's IDAM reports for it (`/o/userinfo`) |
 | `RSE_LIB_HMC_IDAM_CLIENT_ID`, `RSE_LIB_HMC_IDAM_CLIENT_SECRET` | `hmc` | An AAT IDAM client that allows the password grant, which signs that user in |
+| `RSE_LIB_WA_IDAM_CLIENT_ID`, `RSE_LIB_WA_IDAM_CLIENT_SECRET` | `wa` | The AAT IDAM client case-event-handler, task-monitor and task-management sign WA's system user in with (`WA_IDAM_CLIENT_ID` and `WA_IDAM_CLIENT_SECRET` in those services). Required with AAT auth; local auth uses the services' own defaults |
+
+With AAT auth cftlib also tells the services which token issuers to accept, as AAT deploys them: for `hmc`,
+`OIDC_ISSUER` and `OIDC_ISSUER_FORGEROCK` (`https://forgerock-am.service.core-compute-idam-aat2.internal:8443/openam/oauth2/realms/root/realms/hmcts`),
+`OIDC_ISSUER_WEB_PUBLIC` (`https://idam-web-public.aat.platform.hmcts.net/o`) and `OIDC_ISSUER_HMCTS_ACCESS`
+(`https://hmcts-access.aat.platform.hmcts.net/o`); for `wa`, `IDAM_SECURITY_ALLOWED_ISSUER_0` and `_1` (the realm and
+hmcts-access). A value already in the environment, such as AAT's, wins. With AAT auth ExUI also calls the local
+hearing service when `hmc` is on, unless the build sets `XUI_SERVICES_HMC_HEARINGS_COMPONENT_API`. The id lookup for the
+HMC user retries for five minutes while IDAM is unavailable, and fails at once when IDAM refuses the user or client.
+If `RSE_LIB_WA_SYSTEM_USER_ROLES` is set with AAT auth, cftlib warns that it cannot apply it.
 
 With local auth these variables are ignored: the simulator users keep their fixed names and the password
 `password`, and the client is `hmi`.

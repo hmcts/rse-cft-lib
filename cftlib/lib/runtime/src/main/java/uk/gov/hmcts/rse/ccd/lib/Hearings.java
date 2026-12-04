@@ -500,11 +500,50 @@ public class Hearings {
     }
 
     /**
-     * The id AAT's IDAM gives the user, which is what role assignments for it are made against.
+     * The id AAT's IDAM gives the user, which is what role assignments for it are made against. IDAM can be briefly
+     * unavailable as a pod starts, so failures are retried with backoff, but a refused user or client is not.
      */
-    @SneakyThrows
     static String lookUpUserId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
                                SystemUsers.Credentials client) {
+        return lookUpUserId(http, idamUrl, user, client, Duration.ofMinutes(5), Duration.ofSeconds(1));
+    }
+
+    @SneakyThrows
+    static String lookUpUserId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
+                               SystemUsers.Credentials client, Duration timeout, Duration firstDelay) {
+        var deadline = System.nanoTime() + timeout.toNanos();
+        var delay = firstDelay;
+        while (true) {
+            try {
+                return userInfoId(http, idamUrl, user, client);
+            } catch (IdamRefusedException e) {
+                throw e;
+            } catch (Exception e) {
+                if (System.nanoTime() + delay.toNanos() > deadline) {
+                    throw new IllegalStateException("IDAM did not say who " + user.username() + " is within "
+                        + timeout + ": " + e.getMessage(), e);
+                }
+                System.out.println("**** Cftlib is waiting for IDAM to say who " + user.username() + " is: "
+                    + e.getMessage());
+                Thread.sleep(delay.toMillis());
+                delay = delay.multipliedBy(2).compareTo(Duration.ofSeconds(10)) > 0
+                    ? Duration.ofSeconds(10) : delay.multipliedBy(2);
+            }
+        }
+    }
+
+    /**
+     * IDAM refused the user or the client, which retrying will not change.
+     */
+    static class IdamRefusedException extends IllegalStateException {
+        IdamRefusedException(String message) {
+            super(message);
+        }
+    }
+
+    @SneakyThrows
+    private static String userInfoId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
+                                     SystemUsers.Credentials client) {
         var token = passwordToken(http, idamUrl, user, client);
         var response = http.send(HttpRequest.newBuilder(URI.create(idamUrl + "/o/userinfo"))
                 .header("Authorization", "Bearer " + token)
@@ -544,8 +583,10 @@ public class Hearings {
             HttpResponse.BodyHandlers.ofString());
         var token = new Gson().fromJson(response.body(), Map.class).get("access_token");
         if (token == null) {
-            throw new IllegalStateException("IDAM gave no token for " + user.username() + ": "
-                + response.statusCode());
+            var message = "IDAM gave no token for " + user.username() + ": " + response.statusCode();
+            throw response.statusCode() == 400 || response.statusCode() == 401
+                ? new IdamRefusedException(message + ". Check the user's password and the IDAM client's id and secret.")
+                : new IllegalStateException(message);
         }
         return token.toString();
     }

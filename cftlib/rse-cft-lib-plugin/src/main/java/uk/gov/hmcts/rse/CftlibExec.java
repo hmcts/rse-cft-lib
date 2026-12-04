@@ -48,13 +48,31 @@ public class CftlibExec extends JavaExec {
         features.addAll(Arrays.asList(names));
     }
 
+    /**
+     * The auth mode, which RSE_LIB_AUTH_MODE (local or aat) overrides, so a deployment can choose without the build
+     * script changing.
+     */
+    @Internal
+    public AuthMode getResolvedAuthMode() {
+        var chosen = getEnvironment().get("RSE_LIB_AUTH_MODE");
+        if (chosen == null || String.valueOf(chosen).isBlank()) {
+            return authMode;
+        }
+        return switch (String.valueOf(chosen).trim().toLowerCase()) {
+            case "local" -> AuthMode.Local;
+            case "aat" -> AuthMode.AAT;
+            default -> throw new InvalidUserDataException("RSE_LIB_AUTH_MODE=" + chosen
+                + " is not valid. Expected one of [local, aat].");
+        };
+    }
+
     @Internal
     public Set<Feature> getResolvedFeatures() {
-        return Feature.resolve(features, getEnvironment(), authMode == AuthMode.Local);
+        return Feature.resolve(features, getEnvironment(), getResolvedAuthMode() == AuthMode.Local);
     }
 
     void checkFeaturesSupportAuthMode() {
-        if (authMode == AuthMode.Local) {
+        if (getResolvedAuthMode() == AuthMode.Local) {
             return;
         }
         var localOnly = getResolvedFeatures().stream().filter(Feature::requiresLocalAuth).map(Enum::name).toList();
@@ -90,7 +108,7 @@ public class CftlibExec extends JavaExec {
         setStandardEnvVars();
         resolveDependencies();
         persistIdamUsers();
-        if (authMode == AuthMode.Local) {
+        if (getResolvedAuthMode() == AuthMode.Local) {
             environment("RSE_LIB_AUTH-MODE", "localAuth");
 
             // S2S simulator
@@ -112,12 +130,13 @@ public class CftlibExec extends JavaExec {
             fetchAndSetAATSecrets();
             environment("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI",
                 "https://idam-web-public.aat.platform.hmcts.net/o");
+            setAatIssuers();
         }
     }
 
     @SneakyThrows
     void persistIdamUsers() {
-        if (authMode != AuthMode.Local || !"bootWithCCD".equals(getName())) {
+        if (getResolvedAuthMode() != AuthMode.Local || !"bootWithCCD".equals(getName())) {
             return;
         }
         var store = CftLibPlugin.cftlibBuildDir(getProject()).dir("idam-simulator");
@@ -159,6 +178,28 @@ public class CftlibExec extends JavaExec {
                 throw new InvalidUserDataException("RSE_LIB_SERVICEBUS=" + value
                     + " is not valid. Expected one of [docker, external].");
             }
+        }
+    }
+
+    // The issuers on AAT IDAM's tokens, as AAT deploys ccd-data-store-api, hmc-cft-hearing-service and
+    // wa-task-management-api to accept them. Cftlib's services otherwise reject AAT tokens, as their defaults
+    // are the simulator's or a local IDAM's. Anything already in the environment, such as from AAT's vault, wins.
+    static final String AAT_FORGEROCK_ISSUER = "https://forgerock-am.service.core-compute-idam-aat2.internal:8443"
+        + "/openam/oauth2/realms/root/realms/hmcts";
+    static final String AAT_WEB_PUBLIC_ISSUER = "https://idam-web-public.aat.platform.hmcts.net/o";
+    static final String AAT_ACCESS_ISSUER = "https://hmcts-access.aat.platform.hmcts.net/o";
+
+    void setAatIssuers() {
+        var features = getResolvedFeatures();
+        if (features.contains(Feature.hmc)) {
+            defaultTo("OIDC_ISSUER", AAT_FORGEROCK_ISSUER);
+            defaultTo("OIDC_ISSUER_FORGEROCK", AAT_FORGEROCK_ISSUER);
+            defaultTo("OIDC_ISSUER_WEB_PUBLIC", AAT_WEB_PUBLIC_ISSUER);
+            defaultTo("OIDC_ISSUER_HMCTS_ACCESS", AAT_ACCESS_ISSUER);
+        }
+        if (features.contains(Feature.wa)) {
+            defaultTo("IDAM_SECURITY_ALLOWED_ISSUER_0", AAT_FORGEROCK_ISSUER);
+            defaultTo("IDAM_SECURITY_ALLOWED_ISSUER_1", AAT_ACCESS_ISSUER);
         }
     }
 

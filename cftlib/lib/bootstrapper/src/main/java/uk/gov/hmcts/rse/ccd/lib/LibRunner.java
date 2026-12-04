@@ -147,6 +147,9 @@ public class LibRunner {
             var wa = SystemUsers.wa(env);
             System.setProperty("RSE_LIB_WA_SYSTEM_USERNAME", wa.username());
             System.setProperty("RSE_LIB_WA_SYSTEM_PASSWORD", wa.password());
+            var client = SystemUsers.waClient(env);
+            System.setProperty("RSE_LIB_WA_IDAM_CLIENT_ID", client.username());
+            System.setProperty("RSE_LIB_WA_IDAM_CLIENT_SECRET", client.password());
         }
         if (Features.enabled(env, "hmc")) {
             var hmc = SystemUsers.hmc(env);

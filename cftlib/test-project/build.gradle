@@ -67,7 +67,8 @@ cftlibTest {
     // RefDataTests: the reference data ExUI reads, from CFTLibConfig and src/cftlib/refdata. hmc brings it too, but
     // needs docker.
     features 'refData'
-    if (System.getenv('RSE_LIB_DEPENDENCY_MODE') != 'process' || System.getenv('RSE_LIB_SERVICEBUS') == 'external') {
+    def externalServiceBus = (System.getenv('RSE_LIB_SERVICEBUS') ?: '').trim().equalsIgnoreCase('external')
+    if (System.getenv('RSE_LIB_DEPENDENCY_MODE') != 'process' || externalServiceBus) {
         // ServiceBusTests and HmcTests: hearings, which bring the Service Bus emulator, a container.
         features 'hmc'
     }

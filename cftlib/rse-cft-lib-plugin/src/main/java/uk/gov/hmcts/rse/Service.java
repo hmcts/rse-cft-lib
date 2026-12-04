@@ -59,6 +59,8 @@ public enum Service {
         "--IDAM_URL=${IDAM_API_URL}",
         "--WA_SYSTEM_USERNAME=" + Wa.SYSTEM_USERNAME,
         "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD,
+        "--WA_IDAM_CLIENT_ID=" + Wa.IDAM_CLIENT_ID,
+        "--WA_IDAM_CLIENT_SECRET=" + Wa.IDAM_CLIENT_SECRET,
         // cftlib posts case events to /messages rather than through Service Bus, so the consumers stay off.
         "--AZURE_SERVICE_BUS_CONNECTION_STRING=unused",
         "--AZURE_SERVICE_BUS_DLQ_FEATURE_TOGGLE=false",
@@ -92,6 +94,8 @@ public enum Service {
         "--IDAM_URL=${IDAM_API_URL}",
         "--WA_SYSTEM_USERNAME=" + Wa.SYSTEM_USERNAME,
         "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD,
+        "--WA_IDAM_CLIENT_ID=" + Wa.IDAM_CLIENT_ID,
+        "--WA_IDAM_CLIENT_SECRET=" + Wa.IDAM_CLIENT_SECRET,
         "--WA_INITIATE_TASKS_ON_CREATE_ENABLED=true"
     ),
     // Takes hearing requests, sends them to HMI through the outbound adapter and publishes hearing updates to the
@@ -131,7 +135,7 @@ public enum Service {
         "--IDAM_OIDC_URL=${IDAM_API_URL}",
         "--idam.oidc.url=${IDAM_API_URL}",
         // HMI's tokens come from ForgeRock in an environment.
-        "--OIDC_ISSUER_FORGEROCK=${IDAM_API_URL}/o",
+        "--OIDC_ISSUER_FORGEROCK=${OIDC_ISSUER_FORGEROCK:${IDAM_API_URL}/o}",
         "--HMC_SYSTEM_USER_ID=" + Hmc.SYSTEM_USERNAME,
         "--HMC_SYSTEM_USER_PASSWORD=" + Hmc.SYSTEM_PASSWORD
     ),
@@ -197,7 +201,9 @@ public enum Service {
                 "--OPEN_ID_IDAM_URL=${IDAM_API_URL}",
                 "--IDAM_URL=${IDAM_API_URL}",
                 "--WA_SYSTEM_USERNAME=" + Wa.SYSTEM_USERNAME,
-                "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD
+                "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD,
+                "--WA_IDAM_CLIENT_ID=" + Wa.IDAM_CLIENT_ID,
+                "--WA_IDAM_CLIENT_SECRET=" + Wa.IDAM_CLIENT_SECRET
             );
         }
         return List.of();
@@ -208,6 +214,8 @@ public enum Service {
         static final String CAMUNDA_URL = "http://localhost:${CAMUNDA_PORT:8999}/engine-rest";
         static final String SYSTEM_USERNAME = "${RSE_LIB_WA_SYSTEM_USERNAME:wa-system-user@cftlib.local}";
         static final String SYSTEM_PASSWORD = "${RSE_LIB_WA_SYSTEM_PASSWORD:password}";
+        static final String IDAM_CLIENT_ID = "${RSE_LIB_WA_IDAM_CLIENT_ID:wa}";
+        static final String IDAM_CLIENT_SECRET = "${RSE_LIB_WA_IDAM_CLIENT_SECRET:something}";
     }
 
     // Settings the HMC services share. The runtime creates the system user and serves HMI when the hmc feature is on.

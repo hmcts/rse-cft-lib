@@ -13,6 +13,8 @@ public final class SystemUsers {
 
     static final Credentials LOCAL_WA = new Credentials("wa-system-user@cftlib.local", "password");
     static final Credentials LOCAL_HMC = new Credentials("hmc-system-user@cftlib.local", "password");
+    // The defaults of the WA services own configuration, which the simulator accepts.
+    static final Credentials LOCAL_WA_CLIENT = new Credentials("wa", "something");
     // The client the simulator accepts, which the HMI stand-in signs in with.
     static final Credentials LOCAL_HMC_CLIENT = new Credentials("hmi", "hmi");
 
@@ -25,6 +27,13 @@ public final class SystemUsers {
 
     public static Credentials wa(Map<String, String> env) {
         return resolve(env, "wa", "RSE_LIB_WA_SYSTEM_USERNAME", "RSE_LIB_WA_SYSTEM_PASSWORD", LOCAL_WA);
+    }
+
+    /**
+     * The IDAM client, id and secret, the WA services sign their system user in with.
+     */
+    public static Credentials waClient(Map<String, String> env) {
+        return resolve(env, "wa", "RSE_LIB_WA_IDAM_CLIENT_ID", "RSE_LIB_WA_IDAM_CLIENT_SECRET", LOCAL_WA_CLIENT);
     }
 
     public static Credentials hmc(Map<String, String> env) {

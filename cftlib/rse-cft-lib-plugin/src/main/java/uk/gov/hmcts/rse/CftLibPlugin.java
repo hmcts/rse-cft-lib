@@ -261,7 +261,7 @@ public class CftLibPlugin implements Plugin<Project> {
         exec.getMainClass().set("uk.gov.hmcts.rse.ccd.lib.ServiceBusConfigMain");
         var output = cftlibBuildDir(project).file("servicebus/Config.json").getAsFile();
         var libTest = cftlibBuildDir(project).file("libTest").getAsFile();
-        exec.dependsOn(hostAppManifestTask, "manifestTest", "cftlibClasses");
+        exec.dependsOn(hostAppManifestTask, "manifestTest", "cftlibClasses", "cftlibTestClasses");
         exec.args(output, getHostApplicationManifestFile(project), libTest);
         exec.getOutputs().upToDateWhen(x -> false);
         exec.doFirst(x -> exec.classpath(detachedConfiguration(project,
@@ -394,10 +394,10 @@ public class CftLibPlugin implements Plugin<Project> {
             .toList());
         // authMode is set by the consuming build after this task is created, so the idam simulator
         // can only be resolved once the task graph is built.
-        j.dependsOn((Callable<Object>) () -> j.authMode == AuthMode.Local
+        j.dependsOn((Callable<Object>) () -> j.getResolvedAuthMode() == AuthMode.Local
             ? localAuthManifestTask
             : List.of());
-        j.getArgumentProviders().add(() -> j.authMode == AuthMode.Local
+        j.getArgumentProviders().add(() -> j.getResolvedAuthMode() == AuthMode.Local
             ? List.of(localAuthManifest.getAbsolutePath())
             : List.of());
         // The services of the task's features, decided once the build script has configured the task.

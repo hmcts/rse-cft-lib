@@ -51,14 +51,25 @@ class SystemUsersTest {
     }
 
     @Test
+    void waSignsInWithItsOwnIdamClient() {
+        assertThat(SystemUsers.waClient(LOCAL)).isEqualTo(new SystemUsers.Credentials("wa", "something"));
+        assertThat(SystemUsers.waClient(Map.of("RSE_LIB_WA_IDAM_CLIENT_ID", "wa-aat",
+            "RSE_LIB_WA_IDAM_CLIENT_SECRET", "s"))).isEqualTo(new SystemUsers.Credentials("wa-aat", "s"));
+        assertThatThrownBy(() -> SystemUsers.waClient(Map.of())).isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("RSE_LIB_WA_IDAM_CLIENT_ID and RSE_LIB_WA_IDAM_CLIENT_SECRET");
+    }
+
+    @Test
     void setsTheCredentialsTheServicesReadAsConfiguration() {
         var keys = new String[] {"RSE_LIB_WA_SYSTEM_USERNAME", "RSE_LIB_WA_SYSTEM_PASSWORD",
-            "RSE_LIB_HMC_SYSTEM_USERNAME", "RSE_LIB_HMC_SYSTEM_PASSWORD"};
+            "RSE_LIB_HMC_SYSTEM_USERNAME", "RSE_LIB_HMC_SYSTEM_PASSWORD", "RSE_LIB_WA_IDAM_CLIENT_ID",
+            "RSE_LIB_WA_IDAM_CLIENT_SECRET"};
         try {
             LibRunner.setSystemUserProperties(Map.of("RSE_LIB_FEATURES", "wa,hmc", "RSE_LIB_AUTH-MODE", "localAuth"));
 
             assertThat(System.getProperty("RSE_LIB_WA_SYSTEM_USERNAME")).isEqualTo("wa-system-user@cftlib.local");
             assertThat(System.getProperty("RSE_LIB_HMC_SYSTEM_PASSWORD")).isEqualTo("password");
+            assertThat(System.getProperty("RSE_LIB_WA_IDAM_CLIENT_ID")).isEqualTo("wa");
 
             assertThatThrownBy(() -> LibRunner.setSystemUserProperties(Map.of("RSE_LIB_FEATURES", "wa")))
                 .isInstanceOf(IllegalStateException.class);
@@ -91,6 +102,72 @@ class SystemUsersTest {
             assertThat(id).isEqualTo("1234-aat");
             assertThat(tokenForm[0]).contains("grant_type=password", "username=hmc%40aat", "password=p%26ss",
                 "client_id=client", "client_secret=sec");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void retriesWhileIdamIsUnavailable() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/o/token", exchange -> {
+            if (calls.incrementAndGet() < 3) {
+                respond(exchange, 503, "unavailable");
+            } else {
+                respond(exchange, 200, "{\"access_token\":\"t\"}");
+            }
+        });
+        server.createContext("/o/userinfo", exchange -> respond(exchange, 200, "{\"uid\":\"abc\"}"));
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+
+            var id = Hearings.lookUpUserId(HttpClient.newHttpClient(), url, new SystemUsers.Credentials("u", "p"),
+                new SystemUsers.Credentials("c", "s"), java.time.Duration.ofSeconds(10),
+                java.time.Duration.ofMillis(10));
+
+            assertThat(id).isEqualTo("abc");
+            assertThat(calls.get()).isEqualTo(3);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void givesUpWhenIdamStaysUnavailable() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/o/token", exchange -> respond(exchange, 503, "unavailable"));
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+
+            assertThatThrownBy(() -> Hearings.lookUpUserId(HttpClient.newHttpClient(), url,
+                new SystemUsers.Credentials("u", "p"), new SystemUsers.Credentials("c", "s"),
+                java.time.Duration.ofMillis(200), java.time.Duration.ofMillis(20)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("did not say who u is");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void doesNotRetryAUserOrClientIdamRefuses() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/o/token", exchange -> {
+            calls.incrementAndGet();
+            respond(exchange, 401, "{\"error\":\"invalid_client\"}");
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+
+            assertThatThrownBy(() -> Hearings.lookUpUserId(HttpClient.newHttpClient(), url,
+                new SystemUsers.Credentials("u", "bad"), new SystemUsers.Credentials("c", "s")))
+                .isInstanceOf(Hearings.IdamRefusedException.class)
+                .hasMessageContaining("Check the user's password");
+            assertThat(calls.get()).isEqualTo(1);
         } finally {
             server.stop(0);
         }
