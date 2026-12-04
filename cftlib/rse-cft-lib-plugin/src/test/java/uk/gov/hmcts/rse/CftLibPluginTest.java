@@ -200,6 +200,27 @@ public class CftLibPluginTest {
     }
 
     @Test
+    public void pointsTheServicesOidcDiscoveryAtIdamWebPublicUnderAat() {
+        CftlibExec task = task("bootWithCCD");
+        task.setAatIssuers();
+        assertThat(task.getEnvironment()).containsEntry("RSE_LIB_IDAM_OIDC_URL", CftlibExec.AAT_IDAM_OIDC_URL);
+
+        CftlibExec mine = task("cftlibTest");
+        mine.environment("RSE_LIB_IDAM_OIDC_URL", "https://idam.example");
+        mine.setAatIssuers();
+        assertThat(mine.getEnvironment()).containsEntry("RSE_LIB_IDAM_OIDC_URL", "https://idam.example");
+
+        var discovery = "${RSE_LIB_IDAM_OIDC_URL:${IDAM_API_URL}}";
+        assertThat(Service.waTaskManagementApi.featureArgs(Feature.wa)).contains("--OPEN_ID_IDAM_URL=" + discovery);
+        for (Service wa : List.of(Service.waCaseEventHandler, Service.waTaskMonitor)) {
+            assertThat(wa.args).contains("--OPEN_ID_IDAM_URL=" + discovery);
+        }
+        for (Service hmc : List.of(Service.hmcCftHearingService, Service.hmcHmiInboundAdapter)) {
+            assertThat(hmc.args).contains("--IDAM_OIDC_URL=" + discovery, "--idam.oidc.url=" + discovery);
+        }
+    }
+
+    @Test
     public void anOidcIssuerForgerockInTheEnvironmentWinsOverAatsDefault() {
         CftlibExec task = task("bootWithCCD");
         task.features("hmc");
@@ -268,7 +289,7 @@ public class CftLibPluginTest {
             List.of("RSE_LIB_XUI", "RSE_LIB_XUI_MO", "RSE_LIB_DEPENDENCY_MODE", "COMPOSE_PROFILES",
                 "SIMULATOR_STORAGE_TYPE", "SIMULATOR_STORAGE_PERSISTENT_FILE", "RSE_LIB_CLEAN_BOOT", "CI",
                 "RSE_LIB_SERVICEBUS", "RSE_LIB_FEATURES", "RSE_LIB_AUTH_MODE", "OIDC_ISSUER",
-                "RSE_LIB_OIDC_ISSUER_FORGEROCK",
+                "RSE_LIB_OIDC_ISSUER_FORGEROCK", "RSE_LIB_IDAM_OIDC_URL",
                 "OIDC_ISSUER_WEB_PUBLIC", "OIDC_ISSUER_HMCTS_ACCESS", "OIDC_ISSUER_FORGEROCK",
                 "IDAM_SECURITY_ALLOWED_ISSUER_0",
                 "IDAM_SECURITY_ALLOWED_ISSUER_1", "IDAM_SECURITY_ALLOWED_ISSUER_2"));
