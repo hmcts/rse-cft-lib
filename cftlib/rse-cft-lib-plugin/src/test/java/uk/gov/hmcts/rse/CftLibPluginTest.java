@@ -200,6 +200,23 @@ public class CftLibPluginTest {
     }
 
     @Test
+    public void anOidcIssuerForgerockInTheEnvironmentWinsOverAatsDefault() {
+        CftlibExec task = task("bootWithCCD");
+        task.features("hmc");
+        task.environment("OIDC_ISSUER_FORGEROCK", "https://forgerock.example/o");
+
+        task.setAatIssuers();
+
+        assertThat(task.getEnvironment()).containsEntry("RSE_LIB_OIDC_ISSUER_FORGEROCK",
+            "https://forgerock.example/o");
+        CftlibExec other = task("cftlibTest");
+        other.features("hmc");
+        other.setAatIssuers();
+        assertThat(other.getEnvironment()).containsEntry("RSE_LIB_OIDC_ISSUER_FORGEROCK",
+            CftlibExec.AAT_FORGEROCK_ISSUER);
+    }
+
+    @Test
     public void setsNoAatIssuersWithoutTheFeaturesThatNeedThem() {
         CftlibExec task = task("bootWithCCD");
 
@@ -252,7 +269,8 @@ public class CftLibPluginTest {
                 "SIMULATOR_STORAGE_TYPE", "SIMULATOR_STORAGE_PERSISTENT_FILE", "RSE_LIB_CLEAN_BOOT", "CI",
                 "RSE_LIB_SERVICEBUS", "RSE_LIB_FEATURES", "RSE_LIB_AUTH_MODE", "OIDC_ISSUER",
                 "RSE_LIB_OIDC_ISSUER_FORGEROCK",
-                "OIDC_ISSUER_WEB_PUBLIC", "OIDC_ISSUER_HMCTS_ACCESS", "IDAM_SECURITY_ALLOWED_ISSUER_0",
+                "OIDC_ISSUER_WEB_PUBLIC", "OIDC_ISSUER_HMCTS_ACCESS", "OIDC_ISSUER_FORGEROCK",
+                "IDAM_SECURITY_ALLOWED_ISSUER_0",
                 "IDAM_SECURITY_ALLOWED_ISSUER_1", "IDAM_SECURITY_ALLOWED_ISSUER_2"));
         return task;
     }

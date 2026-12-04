@@ -85,6 +85,23 @@ public final class SystemUsers {
         return url.trim();
     }
 
+    /**
+     * The service auth secrets of the feature's in-JVM services, which with the simulator's service auth are
+     * whatever their defaults are, but with AAT's have to be the services' real ones.
+     */
+    public static void requireS2sSecrets(Map<String, String> env, String feature, String... variables) {
+        if (localAuth(env)) {
+            return;
+        }
+        var missing = java.util.Arrays.stream(variables)
+            .filter(v -> env.get(v) == null || env.get(v).isBlank())
+            .toList();
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException("The " + feature + " feature needs " + String.join(", ", missing)
+                + " with authMode = AuthMode.AAT, as the service auth secrets of the services it runs.");
+        }
+    }
+
     private static Credentials resolve(Map<String, String> env, String feature, String usernameVariable,
                                        String passwordVariable, Credentials local) {
         if (localAuth(env)) {

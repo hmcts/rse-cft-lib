@@ -147,6 +147,8 @@ public class LibRunner {
             var wa = SystemUsers.wa(env);
             System.setProperty("RSE_LIB_WA_SYSTEM_USERNAME", wa.username());
             System.setProperty("RSE_LIB_WA_SYSTEM_PASSWORD", wa.password());
+            SystemUsers.requireS2sSecrets(env, "wa", "S2S_SECRET_CASE_EVENT_HANDLER", "S2S_SECRET_WORKFLOW_API",
+                "S2S_SECRET_TASK_MONITOR", "S2S_SECRET_TASK_MANAGEMENT_API");
             var client = SystemUsers.waClient(env);
             System.setProperty("RSE_LIB_WA_IDAM_CLIENT_ID", client.username());
             System.setProperty("RSE_LIB_WA_IDAM_CLIENT_SECRET", client.password());
@@ -155,6 +157,7 @@ public class LibRunner {
             var hmc = SystemUsers.hmc(env);
             System.setProperty("RSE_LIB_HMC_SYSTEM_USERNAME", hmc.username());
             System.setProperty("RSE_LIB_HMC_SYSTEM_PASSWORD", hmc.password());
+            SystemUsers.requireS2sSecrets(env, "hmc", "IDAM_KEY_CFT_HEARING_SERVICE");
             SystemUsers.hmiInboundAdapterS2sSecret(env);
             SystemUsers.s2sUrl(env);
             var client = SystemUsers.hmcClient(env);

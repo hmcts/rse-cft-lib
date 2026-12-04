@@ -292,6 +292,33 @@ class SystemUsersTest {
     }
 
     @Test
+    void aatAuthNeedsTheServiceAuthSecretsOfTheServicesAFeatureRuns() {
+        var secrets = new String[] {"S2S_SECRET_CASE_EVENT_HANDLER", "S2S_SECRET_WORKFLOW_API"};
+
+        SystemUsers.requireS2sSecrets(LOCAL, "wa", secrets);
+        SystemUsers.requireS2sSecrets(Map.of("S2S_SECRET_CASE_EVENT_HANDLER", "a", "S2S_SECRET_WORKFLOW_API", "b"),
+            "wa", secrets);
+        assertThatThrownBy(() -> SystemUsers.requireS2sSecrets(Map.of("S2S_SECRET_WORKFLOW_API", " "), "wa", secrets))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("S2S_SECRET_CASE_EVENT_HANDLER, S2S_SECRET_WORKFLOW_API")
+            .hasMessageContaining("wa feature");
+    }
+
+    @Test
+    void bootFailsWithAatAuthWhenAServicesS2sSecretIsMissing() {
+        var aat = Map.of("RSE_LIB_FEATURES", "wa", "RSE_LIB_WA_SYSTEM_USERNAME", "u", "RSE_LIB_WA_SYSTEM_PASSWORD", "p",
+            "RSE_LIB_WA_IDAM_CLIENT_ID", "c", "RSE_LIB_WA_IDAM_CLIENT_SECRET", "s");
+
+        try {
+            assertThatThrownBy(() -> LibRunner.setSystemUserProperties(aat))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("S2S_SECRET_TASK_MONITOR");
+        } finally {
+            System.clearProperty("RSE_LIB_WA_SYSTEM_USERNAME");
+            System.clearProperty("RSE_LIB_WA_SYSTEM_PASSWORD");
+        }
+    }
+
+    @Test
     void stopsRetryingWhenInterrupted() {
         Thread.currentThread().interrupt();
         var attempts = new java.util.concurrent.atomic.AtomicInteger();
