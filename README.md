@@ -676,7 +676,7 @@ users: each feature signs in as an AAT account you name, and the boot fails at o
 | `S2S_SECRET_CASE_EVENT_HANDLER`, `S2S_SECRET_WORKFLOW_API`, `S2S_SECRET_TASK_MONITOR`, `S2S_SECRET_TASK_MANAGEMENT_API` | `wa` | The service auth secrets of the four WA services. The boot fails with AAT auth if any is unset, rather than using the services' placeholder defaults |
 | `RSE_LIB_WA_IDAM_CLIENT_ID`, `RSE_LIB_WA_IDAM_CLIENT_SECRET` | `wa` | The AAT IDAM client case-event-handler, task-monitor and task-management sign WA's system user in with (`WA_IDAM_CLIENT_ID` and `WA_IDAM_CLIENT_SECRET` in those services). Required with AAT auth; local auth uses the services' own defaults |
 
-With AAT auth cftlib also tells the services which token issuers to accept, as AAT deploys them: for `hmc`,
+With AAT auth the work allocation and hearing services discover IDAM through `RSE_LIB_IDAM_OIDC_URL`, which defaults to `https://idam-web-public.aat.platform.hmcts.net` as AAT deploys them; `IDAM_API_URL` stays idam-api for their API calls. With AAT auth cftlib also tells the services which token issuers to accept, as AAT deploys them: for `hmc`,
 `OIDC_ISSUER` and, for the HMI inbound adapter, `RSE_LIB_OIDC_ISSUER_FORGEROCK` (`https://forgerock-am.service.core-compute-idam-aat2.internal:8443/openam/oauth2/realms/root/realms/hmcts`),
 `OIDC_ISSUER_WEB_PUBLIC` (`https://idam-web-public.aat.platform.hmcts.net/o`) and `OIDC_ISSUER_HMCTS_ACCESS`
 (`https://hmcts-access.aat.platform.hmcts.net/o`); for `wa`, `IDAM_SECURITY_ALLOWED_ISSUER_0` to `_2` (the realm,

@@ -200,6 +200,21 @@ public class CftLibPluginTest {
     }
 
     @Test
+    public void pointsTheServicesOidcDiscoveryAtIdamWebPublicUnderAat() {
+        CftlibExec task = task("bootWithCCD");
+        task.setAatIssuers();
+        assertThat(task.getEnvironment()).containsEntry("RSE_LIB_IDAM_OIDC_URL", CftlibExec.AAT_IDAM_OIDC_URL);
+
+        CftlibExec mine = task("cftlibTest");
+        mine.environment("RSE_LIB_IDAM_OIDC_URL", "https://idam.example");
+        mine.setAatIssuers();
+        assertThat(mine.getEnvironment()).containsEntry("RSE_LIB_IDAM_OIDC_URL", "https://idam.example");
+
+        assertThat(Service.waTaskManagementApi.featureArgs(Feature.wa))
+            .contains("--OPEN_ID_IDAM_URL=${RSE_LIB_IDAM_OIDC_URL:${IDAM_API_URL}}");
+    }
+
+    @Test
     public void anOidcIssuerForgerockInTheEnvironmentWinsOverAatsDefault() {
         CftlibExec task = task("bootWithCCD");
         task.features("hmc");
