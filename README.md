@@ -671,6 +671,7 @@ users: each feature signs in as an AAT account you name, and the boot fails at o
 | `RSE_LIB_WA_SYSTEM_USERNAME`, `RSE_LIB_WA_SYSTEM_PASSWORD` | `wa` | WA's system user, `wa-system-user` in the WA key vault. It needs the roles WA's own AAT user has, `caseworker-wa-task-configuration` and the services' system update roles, in AAT IDAM. `RSE_LIB_WA_SYSTEM_USER_ROLES` is not used |
 | `RSE_LIB_HMC_SYSTEM_USERNAME`, `RSE_LIB_HMC_SYSTEM_PASSWORD` | `hmc` | An AAT user with the `caseworker` and `hearing-manager` roles. The inbound adapter calls the hearing service as it, and cftlib gives it the `hearing-manager` organisational role assignment under the id AAT's IDAM reports for it (`/o/userinfo`) |
 | `RSE_LIB_HMC_IDAM_CLIENT_ID`, `RSE_LIB_HMC_IDAM_CLIENT_SECRET` | `hmc` | An AAT IDAM client that allows the password grant. It signs that user in for cftlib, and cftlib gives it to the inbound adapter as `idam.client.id` and `IDAM_CLIENT_SECRET`, in place of the adapter's own client |
+| `IDAM_KEY_HMI_INBOUND_ADAPTER`, `S2S_URL` | `hmc` | The inbound adapter's service auth secret and AAT's service auth provider. Cftlib leases the adapter's service token with them, as `hmc_hmi_inbound_adapter` (a 30 second, 6 digit one time password), for the HMI stand-in's listings, and the adapter accepts it as well as `api_gw`. The adapter reads the secret itself too |
 | `RSE_LIB_WA_IDAM_CLIENT_ID`, `RSE_LIB_WA_IDAM_CLIENT_SECRET` | `wa` | The AAT IDAM client case-event-handler, task-monitor and task-management sign WA's system user in with (`WA_IDAM_CLIENT_ID` and `WA_IDAM_CLIENT_SECRET` in those services). Required with AAT auth; local auth uses the services' own defaults |
 
 With AAT auth cftlib also tells the services which token issuers to accept, as AAT deploys them: for `hmc`,
@@ -686,7 +687,7 @@ If `RSE_LIB_WA_SYSTEM_USER_ROLES` is set with AAT auth, cftlib warns that it can
 With local auth these variables are ignored: the simulator users keep their fixed names and the password
 `password`, and the client is `hmi`.
 
-Under AAT auth cftlib's IDAM-simulator-only parts are off. The `refData` feature is, so `hmc` does not bring it, and
+Under AAT auth cftlib's IDAM-simulator-only parts are off. `refData` only runs with local auth, so under AAT auth `hmc` does not bring it, and
 ExUI reads AAT's reference data, and calls the hearing service in this JVM when `hmc` is on. `localServices`
 does nothing, as its dm-store and IDAM endpoints are not mounted and the data-store system user is AAT's. The
 services' own AAT configuration, such as their S2S secrets, still comes from the AAT environment as for other
@@ -789,10 +790,12 @@ Run two containers, as in cftlib's compose file, with the same password in both:
 | Service Bus emulator | `mcr.microsoft.com/azure-messaging/servicebus-emulator:2.0.1` | `SQL_SERVER` (the SQL Server's host), `MSSQL_SA_PASSWORD`, `ACCEPT_EULA=Y`, `SQL_WAIT_INTERVAL=60`; ports 5672 and 5300 |
 
 The emulator reads its entities from `/ServiceBus_Emulator/ConfigFiles/Config.json` as it starts, so it
-needs the file first. `./gradlew writeServiceBusConfig` writes the one cftlib would have written to
-services your `CFTLibBootConfigurer`s add, and the files in `RSE_LIB_SERVICEBUS_CONFIG`. It reads the configurers of the application and of the `cftlibTest` source set, as a `cftlibTest` boot does, so a hearings service only a test adds gets its subscription too, which a `bootWithCCD` boot would not declare. Give it the same
-services your `CFTLibBootConfigurer`s add, and the files in `RSE_LIB_SERVICEBUS_CONFIG`. Give it the same
-`features` and environment as the cftlib task, and mount the file into the emulator:
+needs the file first. `./gradlew writeServiceBusConfig` writes the one cftlib would have written, to
+`build/cftlib/servicebus/Config.json`: the entities of the task's features, HMC's subscriptions for the hearings
+services your `CFTLibBootConfigurer`s add, and the files in `RSE_LIB_SERVICEBUS_CONFIG`. It reads the configurers of
+the application and of the `cftlibTest` source set, as a `cftlibTest` boot does, so a hearings service that only a
+test adds gets its subscription too, which a `bootWithCCD` boot would not declare. Give it the same `features` and
+environment as the cftlib task, and mount the file into the emulator:
 
 ```groovy
 writeServiceBusConfig {

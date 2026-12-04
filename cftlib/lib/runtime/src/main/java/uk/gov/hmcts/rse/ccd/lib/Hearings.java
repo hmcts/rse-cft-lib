@@ -49,6 +49,8 @@ import org.awaitility.core.ConditionTimeoutException;
 public class Hearings {
     // The port Service.hmcHmiInboundAdapter pins.
     static final String INBOUND_ADAPTER_URL = "http://localhost:4559";
+    // The inbound adapter's name to the service auth provider, whose one time password secret it holds.
+    static final String INBOUND_ADAPTER_S2S_NAME = "hmc_hmi_inbound_adapter";
     // The port Service.hmcCftHearingService pins.
     static final int HEARING_SERVICE_PORT = 4561;
     // The hearing service's database, as Service.Hmc names it.
@@ -356,7 +358,7 @@ public class Hearings {
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + systemUserToken())
                 // HMI reaches HMC through the API gateway.
-                .header("ServiceAuthorization", api.generateDummyS2SToken("api_gw"))
+                .header("ServiceAuthorization", s2sTokenForAdapter())
                 .PUT(HttpRequest.BodyPublishers.ofString(body))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
@@ -494,10 +496,49 @@ public class Hearings {
         return url == null || url.isBlank() ? "https://idam-api.aat.platform.hmcts.net" : url.trim();
     }
 
+    private static final Duration LISTING_TOKEN_TIMEOUT = Duration.ofMinutes(1);
+    private TokenSupport.CachedToken idamToken;
+    private TokenSupport.CachedToken s2sToken;
+
     // The inbound adapter checks its caller's token against IDAM, so it needs a real one rather than a dummy.
-    private String systemUserToken() {
+    private synchronized String systemUserToken() {
+        if (idamToken == null || !idamToken.usable(Instant.now())) {
+            var env = System.getenv();
+            var user = SystemUsers.hmc(env);
+            var client = SystemUsers.hmcClient(env);
+            var url = idamUrl(env);
+            idamToken = TokenSupport.retrying("IDAM did not give a token for " + user.username(),
+                LISTING_TOKEN_TIMEOUT, Duration.ofSeconds(1), () -> fetchPasswordToken(http, url, user, client));
+        }
+        return idamToken.value();
+    }
+
+    /**
+     * The service token the inbound adapter expects from HMI's gateway. Cftlib's own service auth provider accepts a
+     * dummy one, but AAT's checks the adapter's own service name and one time password.
+     */
+    private synchronized String s2sTokenForAdapter() {
         var env = System.getenv();
-        return passwordToken(http, idamUrl(env), SystemUsers.hmc(env), SystemUsers.hmcClient(env));
+        if (CftlibConfig.localAuth()) {
+            return api.generateDummyS2SToken("api_gw");
+        }
+        if (s2sToken == null || !s2sToken.usable(Instant.now())) {
+            var url = s2sUrl(env);
+            var secret = SystemUsers.hmiInboundAdapterS2sSecret(env);
+            s2sToken = TokenSupport.retrying("The service auth provider did not lease a token for "
+                + INBOUND_ADAPTER_S2S_NAME, LISTING_TOKEN_TIMEOUT, Duration.ofSeconds(1),
+                () -> TokenSupport.leaseS2sToken(http, url, INBOUND_ADAPTER_S2S_NAME, secret, Instant.now()));
+        }
+        return s2sToken.value();
+    }
+
+    static String s2sUrl(Map<String, String> env) {
+        var url = System.getProperty("S2S_URL", env.get("S2S_URL"));
+        if (url == null || url.isBlank()) {
+            throw new IllegalStateException("S2S_URL, the service auth provider to lease the inbound adapter's "
+                + "service token from, is needed with authMode = AuthMode.AAT.");
+        }
+        return url.trim();
     }
 
     /**
@@ -509,74 +550,36 @@ public class Hearings {
         return lookUpUserId(http, idamUrl, user, client, Duration.ofMinutes(5), Duration.ofSeconds(1));
     }
 
-    @SneakyThrows
     static String lookUpUserId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
                                SystemUsers.Credentials client, Duration timeout, Duration firstDelay) {
-        var deadline = System.nanoTime() + timeout.toNanos();
-        var delay = firstDelay;
-        while (true) {
-            try {
-                return userInfoId(http, idamUrl, user, client);
-            } catch (IdamRefusedException e) {
-                throw e;
-            } catch (Exception e) {
-                if (System.nanoTime() + delay.toNanos() > deadline) {
-                    throw new IllegalStateException("IDAM did not say who " + user.username() + " is within "
-                        + timeout + ": " + e.getMessage(), e);
-                }
-                System.out.println("**** Cftlib is waiting for IDAM to say who " + user.username() + " is: "
-                    + e.getMessage());
-                Thread.sleep(delay.toMillis());
-                delay = delay.multipliedBy(2).compareTo(Duration.ofSeconds(10)) > 0
-                    ? Duration.ofSeconds(10) : delay.multipliedBy(2);
-            }
-        }
+        return TokenSupport.retrying("IDAM did not say who " + user.username() + " is", timeout, firstDelay,
+            () -> userInfoId(http, idamUrl, user, client));
     }
 
     /**
      * IDAM refused the user or the client, which retrying will not change.
      */
-    static class IdamRefusedException extends IllegalStateException {
+    static class IdamRefusedException extends TokenSupport.RefusedException {
         IdamRefusedException(String message) {
             super(message);
         }
     }
 
-    private static final Duration IDAM_CONNECT_TIMEOUT = Duration.ofSeconds(10);
-    private static final Duration IDAM_REQUEST_TIMEOUT = Duration.ofSeconds(15);
-
-    /**
-     * A client for IDAM that gives up on a peer that never answers, so a hang is a failure the lookup retries.
-     */
     static HttpClient idamClient() {
-        return HttpClient.newBuilder().connectTimeout(IDAM_CONNECT_TIMEOUT).build();
+        return TokenSupport.client();
     }
 
-    /**
-     * Whether retrying could change IDAM's answer. A 4xx other than a timeout or throttling is IDAM refusing the
-     * request.
-     */
     static boolean refused(int status) {
-        return status >= 400 && status < 500 && status != 408 && status != 429;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> parseObject(String body) {
-        try {
-            var parsed = new Gson().fromJson(body, Map.class);
-            return parsed == null ? Map.of() : parsed;
-        } catch (RuntimeException e) {
-            return Map.of();
-        }
+        return TokenSupport.refused(status);
     }
 
     @SneakyThrows
     private static String userInfoId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
                                      SystemUsers.Credentials client) {
-        var token = passwordToken(http, idamUrl, user, client);
+        var token = fetchPasswordToken(http, idamUrl, user, client).value();
         var response = http.send(HttpRequest.newBuilder(URI.create(idamUrl + "/o/userinfo"))
                 .header("Authorization", "Bearer " + token)
-                .timeout(IDAM_REQUEST_TIMEOUT)
+                .timeout(TokenSupport.REQUEST_TIMEOUT)
                 .GET()
                 .build(),
             HttpResponse.BodyHandlers.ofString());
@@ -585,7 +588,7 @@ public class Hearings {
             var message = "IDAM would not say who " + user.username() + " is: " + status;
             throw refused(status) ? new IdamRefusedException(message) : new IllegalStateException(message);
         }
-        var id = parseObject(response.body()).get("uid");
+        var id = TokenSupport.parseObject(response.body()).get("uid");
         if (id == null) {
             throw new IdamRefusedException("IDAM's userinfo for " + user.username() + " has no uid, which role "
                 + "assignments are made against.");
@@ -593,9 +596,18 @@ public class Hearings {
         return id.toString();
     }
 
-    @SneakyThrows
     static String passwordToken(HttpClient http, String idamUrl, SystemUsers.Credentials user,
                                 SystemUsers.Credentials client) {
+        return fetchPasswordToken(http, idamUrl, user, client).value();
+    }
+
+    /**
+     * A token for the user, from IDAM's password grant. A refusal, or an answer that is no token, is not retried.
+     */
+    @SneakyThrows
+    static TokenSupport.CachedToken fetchPasswordToken(HttpClient http, String idamUrl,
+                                                       SystemUsers.Credentials user,
+                                                       SystemUsers.Credentials client) {
         var form = Map.of(
             "grant_type", "password",
             "username", user.username(),
@@ -607,20 +619,25 @@ public class Hearings {
         var encoded = String.join("&", form.entrySet().stream()
             .map(e -> e.getKey() + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
             .toList());
+        var now = Instant.now();
         var response = http.send(HttpRequest.newBuilder(URI.create(idamUrl + "/o/token"))
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .timeout(IDAM_REQUEST_TIMEOUT)
+                .timeout(TokenSupport.REQUEST_TIMEOUT)
                 .POST(HttpRequest.BodyPublishers.ofString(encoded))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
         var status = response.statusCode();
-        var token = status == 200 ? parseObject(response.body()).get("access_token") : null;
+        var body = status == 200 ? TokenSupport.parseObject(response.body()) : Map.<String, Object>of();
+        var token = body.get("access_token");
         if (token == null) {
             var message = "IDAM gave no token for " + user.username() + ": " + status;
-            throw refused(status)
-                ? new IdamRefusedException(message + ". Check the user's password and the IDAM client's id and secret.")
+            var hint = ". Check the user's password and the IDAM client's id and secret.";
+            throw status == 200 || refused(status)
+                ? new IdamRefusedException(message + hint)
                 : new IllegalStateException(message);
         }
-        return token.toString();
+        var lifetime = body.get("expires_in") instanceof Number n ? Duration.ofSeconds(n.longValue())
+            : Duration.ofMinutes(5);
+        return new TokenSupport.CachedToken(token.toString(), now.plus(lifetime));
     }
 }

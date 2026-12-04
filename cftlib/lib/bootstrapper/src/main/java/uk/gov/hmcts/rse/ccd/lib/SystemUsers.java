@@ -54,6 +54,22 @@ public final class SystemUsers {
             LOCAL_HMC_CLIENT);
     }
 
+    /**
+     * The one time password secret the inbound adapter leases its service token with, which cftlib uses to lease the
+     * token HMI's gateway would present. Null with the simulator, whose service auth accepts a dummy token.
+     */
+    public static String hmiInboundAdapterS2sSecret(Map<String, String> env) {
+        if (localAuth(env)) {
+            return null;
+        }
+        var secret = env.get("IDAM_KEY_HMI_INBOUND_ADAPTER");
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("The hmc feature needs IDAM_KEY_HMI_INBOUND_ADAPTER, the inbound "
+                + "adapter's service auth secret, with authMode = AuthMode.AAT.");
+        }
+        return secret.trim();
+    }
+
     private static Credentials resolve(Map<String, String> env, String feature, String usernameVariable,
                                        String passwordVariable, Credentials local) {
         if (localAuth(env)) {

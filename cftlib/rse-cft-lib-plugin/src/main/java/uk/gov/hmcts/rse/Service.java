@@ -140,6 +140,7 @@ public enum Service {
         "--HMC_SYSTEM_USER_ID=" + Hmc.SYSTEM_USERNAME,
         "--HMC_SYSTEM_USER_PASSWORD=" + Hmc.SYSTEM_PASSWORD,
         // The adapter signs the user in with its own client, which AAT auth replaces with the build's.
+        "--HMI_INBOUND_ADAPTER_S2S_AUTHORISED_SERVICES=api_gw,hmc_hmi_inbound_adapter",
         "--idam.client.id=${RSE_LIB_HMC_IDAM_CLIENT_ID:hmc_hmi_inbound_adapter}",
         "--IDAM_CLIENT_SECRET=${RSE_LIB_HMC_IDAM_CLIENT_SECRET:hmc_hmi_inbound_adapter_secret}"
     ),

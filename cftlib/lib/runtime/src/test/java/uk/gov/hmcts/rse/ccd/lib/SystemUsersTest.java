@@ -228,6 +228,150 @@ class SystemUsersTest {
     }
 
     @Test
+    void generatesTheOneTimePasswordsTheServiceAuthProviderExpects() {
+        // RFC 6238's SHA-1 test secret and times, as the last six digits.
+        var secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+        assertThat(TokenSupport.totp(secret, 59)).isEqualTo("287082");
+        assertThat(TokenSupport.totp(secret, 1111111109)).isEqualTo("081804");
+        assertThat(TokenSupport.totp(secret.toLowerCase(), 20000000000L)).isEqualTo("353130");
+    }
+
+    @Test
+    void leasesAServiceTokenAsTheInboundAdapter() throws Exception {
+        var exp = java.time.Instant.now().plusSeconds(3600).getEpochSecond();
+        var jwt = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("{\"alg\":\"HS512\"}".getBytes())
+            + "." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+            ("{\"sub\":\"hmc_hmi_inbound_adapter\",\"exp\":" + exp + "}").getBytes()) + ".sig";
+        var requestBody = new String[1];
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/lease", exchange -> {
+            requestBody[0] = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            respond(exchange, 200, jwt);
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+            var now = java.time.Instant.ofEpochSecond(59);
+
+            var token = TokenSupport.leaseS2sToken(HttpClient.newHttpClient(), url, "hmc_hmi_inbound_adapter",
+                "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", now);
+
+            assertThat(token.value()).isEqualTo(jwt);
+            assertThat(token.expiresAt().getEpochSecond()).isEqualTo(exp);
+            assertThat(requestBody[0]).contains("\"microservice\":\"hmc_hmi_inbound_adapter\"")
+                .contains("\"oneTimePassword\":\"287082\"");
+            assertThat(token.usable(java.time.Instant.now())).isTrue();
+            assertThat(token.usable(java.time.Instant.ofEpochSecond(exp - 30))).isFalse();
+            assertThat(token.toString()).doesNotContain("sig");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void doesNotRetryAServiceAuthProviderThatRefusesTheSecret() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/lease", exchange -> {
+            calls.incrementAndGet();
+            respond(exchange, 401, "");
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+
+            assertThatThrownBy(() -> TokenSupport.retrying("failed", java.time.Duration.ofSeconds(5),
+                java.time.Duration.ofMillis(10), () -> TokenSupport.leaseS2sToken(HttpClient.newHttpClient(), url,
+                    "hmc_hmi_inbound_adapter", "GEZDGNBV", java.time.Instant.now())))
+                .isInstanceOf(TokenSupport.RefusedException.class).hasMessageContaining("one time password");
+            assertThat(calls.get()).isEqualTo(1);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void needsTheInboundAdaptersServiceAuthSecretOnlyWithAatAuth() {
+        assertThat(SystemUsers.hmiInboundAdapterS2sSecret(LOCAL)).isNull();
+        assertThat(SystemUsers.hmiInboundAdapterS2sSecret(Map.of("IDAM_KEY_HMI_INBOUND_ADAPTER", " abc ")))
+            .isEqualTo("abc");
+        assertThatThrownBy(() -> SystemUsers.hmiInboundAdapterS2sSecret(Map.of()))
+            .isInstanceOf(IllegalStateException.class).hasMessageContaining("IDAM_KEY_HMI_INBOUND_ADAPTER");
+        assertThatThrownBy(() -> Hearings.s2sUrl(Map.of())).hasMessageContaining("S2S_URL");
+        assertThat(Hearings.s2sUrl(Map.of("S2S_URL", "http://s2s"))).isEqualTo("http://s2s");
+    }
+
+    @Test
+    void anAnswerWithNoTokenIsARefusalNotARetry() throws Exception {
+        for (var body : new String[] {"{\"scope\":\"x\"}", "not json", ""}) {
+            var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            var calls = new java.util.concurrent.atomic.AtomicInteger();
+            server.createContext("/o/token", exchange -> {
+                calls.incrementAndGet();
+                respond(exchange, 200, body);
+            });
+            server.start();
+            try {
+                var url = "http://127.0.0.1:" + server.getAddress().getPort();
+
+                assertThatThrownBy(() -> TokenSupport.retrying("failed", java.time.Duration.ofSeconds(5),
+                    java.time.Duration.ofMillis(10), () -> Hearings.fetchPasswordToken(HttpClient.newHttpClient(),
+                        url, new SystemUsers.Credentials("u", "p"), new SystemUsers.Credentials("c", "s"))))
+                    .isInstanceOf(Hearings.IdamRefusedException.class);
+                assertThat(calls.get()).isEqualTo(1);
+            } finally {
+                server.stop(0);
+            }
+        }
+    }
+
+    @Test
+    void keepsAnIdamTokenUntilShortlyBeforeItExpires() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/o/token", exchange -> respond(exchange, 200,
+            "{\"access_token\":\"t\",\"expires_in\":600}"));
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+
+            var token = Hearings.fetchPasswordToken(HttpClient.newHttpClient(), url,
+                new SystemUsers.Credentials("u", "p"), new SystemUsers.Credentials("c", "s"));
+
+            assertThat(token.usable(java.time.Instant.now().plusSeconds(500))).isTrue();
+            assertThat(token.usable(java.time.Instant.now().plusSeconds(560))).isFalse();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void retriesAThrottledIdam() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/o/token", exchange -> {
+            if (calls.incrementAndGet() == 1) {
+                respond(exchange, 429, "slow down");
+            } else {
+                respond(exchange, 200, "{\"access_token\":\"t\"}");
+            }
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+
+            var token = TokenSupport.retrying("failed", java.time.Duration.ofSeconds(5),
+                java.time.Duration.ofMillis(10), () -> Hearings.fetchPasswordToken(HttpClient.newHttpClient(), url,
+                    new SystemUsers.Credentials("u", "p"), new SystemUsers.Credentials("c", "s")));
+
+            assertThat(token.value()).isEqualTo("t");
+            assertThat(calls.get()).isEqualTo(2);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void failsWhenIdamRefusesTheUser() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/o/token", exchange -> respond(exchange, 401, "{\"error\":\"invalid_grant\"}"));
