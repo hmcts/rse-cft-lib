@@ -174,6 +174,60 @@ class SystemUsersTest {
     }
 
     @Test
+    void masksPasswordsAndSecretsInText() {
+        var text = new SystemUsers.Credentials("hmc@aat", "s3cret").toString();
+
+        assertThat(text).contains("hmc@aat").doesNotContain("s3cret");
+    }
+
+    @Test
+    void treatsAPermanent4xxFromIdamAsRefusalEvenWithAnEmptyOrOddBody() throws Exception {
+        for (var body : new String[] {"", "<html>no</html>"}) {
+            var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/o/token", exchange -> respond(exchange, 400, body));
+            server.start();
+            try {
+                var url = "http://127.0.0.1:" + server.getAddress().getPort();
+
+                assertThatThrownBy(() -> Hearings.lookUpUserId(HttpClient.newHttpClient(), url,
+                    new SystemUsers.Credentials("u", "p"), new SystemUsers.Credentials("c", "s")))
+                    .isInstanceOf(Hearings.IdamRefusedException.class);
+            } finally {
+                server.stop(0);
+            }
+        }
+        assertThat(Hearings.refused(401)).isTrue();
+        assertThat(Hearings.refused(408)).isFalse();
+        assertThat(Hearings.refused(429)).isFalse();
+        assertThat(Hearings.refused(503)).isFalse();
+    }
+
+    @Test
+    void failsAtOnceWhenUserinfoRefusesOrHasNoUid() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/o/token", exchange -> respond(exchange, 200, "{\"access_token\":\"t\"}"));
+        var userinfo = new String[] {"401", ""};
+        server.createContext("/o/userinfo", exchange ->
+            respond(exchange, Integer.parseInt(userinfo[0]), userinfo[1]));
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+            var user = new SystemUsers.Credentials("u", "p");
+            var client = new SystemUsers.Credentials("c", "s");
+
+            assertThatThrownBy(() -> Hearings.lookUpUserId(HttpClient.newHttpClient(), url, user, client))
+                .isInstanceOf(Hearings.IdamRefusedException.class);
+
+            userinfo[0] = "200";
+            userinfo[1] = "{\"sub\":\"u@aat\"}";
+            assertThatThrownBy(() -> Hearings.lookUpUserId(HttpClient.newHttpClient(), url, user, client))
+                .isInstanceOf(Hearings.IdamRefusedException.class).hasMessageContaining("no uid");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void failsWhenIdamRefusesTheUser() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/o/token", exchange -> respond(exchange, 401, "{\"error\":\"invalid_grant\"}"));

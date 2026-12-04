@@ -27,13 +27,15 @@ public class CftlibExec extends JavaExec {
     private static final List<String> OWN_PROFILES = List.of("xui", "xui-mo");
 
     public AuthMode authMode = AuthMode.AAT;
+    // Set by the plugin for a task that only works with one mode, which RSE_LIB_AUTH_MODE then cannot change.
+    public boolean authModeFixed;
     public DependencyMode dependencyMode = DependencyMode.Docker;
     // Optional parts of the stack this task runs, as Feature names. RSE_LIB_FEATURES adds more for one run.
     public List<String> features = new ArrayList<>();
     private List<String> testPatterns = List.of();
 
     public CftlibExec() {
-        setJavaToolChain();
+        useJava21(this);
     }
 
     @Option(option = "tests", description = "Run matching cftlibTest classes; supports simple names, full names and *.")
@@ -54,6 +56,9 @@ public class CftlibExec extends JavaExec {
      */
     @Internal
     public AuthMode getResolvedAuthMode() {
+        if (authModeFixed) {
+            return authMode;
+        }
         var chosen = getEnvironment().get("RSE_LIB_AUTH_MODE");
         if (chosen == null || String.valueOf(chosen).isBlank()) {
             return authMode;
@@ -270,13 +275,13 @@ public class CftlibExec extends JavaExec {
         return !"off".equalsIgnoreCase(String.valueOf(getEnvironment().get(var)));
     }
 
-    // All services share a Java 21 JVM.
-    private void setJavaToolChain() {
-        var launcher = getProject().getExtensions().getByType(JavaToolchainService.class)
+    // All services share a Java 21 JVM, and the classes they run are built for it.
+    static void useJava21(JavaExec task) {
+        var launcher = task.getProject().getExtensions().getByType(JavaToolchainService.class)
             .launcherFor(x -> {
                 x.getLanguageVersion().set(JavaLanguageVersion.of("21"));
             });
-        this.getJavaLauncher().set(launcher);
+        task.getJavaLauncher().set(launcher);
     }
 
     @SneakyThrows

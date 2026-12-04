@@ -424,9 +424,6 @@ final class XuiEnvironment {
     }
 
     /**
-     * The hearings tab and its journeys call HMC, which the hmc feature runs on the port it pins.
-     */
-    /**
      * Points ExUI at the hearing service in this JVM when the build runs hmc, unless the build names one itself. Only
      * that key is written, so whatever {@code resolved} already holds stays as it is.
      */

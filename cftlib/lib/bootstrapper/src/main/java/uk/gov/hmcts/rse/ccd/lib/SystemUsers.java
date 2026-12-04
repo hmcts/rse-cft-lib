@@ -9,6 +9,11 @@ import java.util.Map;
 public final class SystemUsers {
 
     public record Credentials(String username, String password) {
+    // These hold real passwords and client secrets, which must not reach a log line or an exception message.
+    @Override
+    public String toString() {
+        return "Credentials[username=" + username + ", password=****]";
+    }
     }
 
     static final Credentials LOCAL_WA = new Credentials("wa-system-user@cftlib.local", "password");

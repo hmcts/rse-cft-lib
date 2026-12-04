@@ -218,6 +218,29 @@ public class CftLibPluginTest {
             .contains("cftlibClasses", "cftlibTestClasses", "manifestTest", "createManifestApplication");
     }
 
+    @Test
+    public void dumpingDefinitionsStaysOfflineWhateverRseLibAuthModeSays() {
+        Project project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        project.getPlugins().apply(CftLibPlugin.class);
+        var dump = (CftlibExec) project.getTasks().getByName("dumpCCDDefinitions");
+        dump.environment("RSE_LIB_AUTH_MODE", "aat");
+        var boot = (CftlibExec) project.getTasks().getByName("bootWithCCD");
+        boot.environment("RSE_LIB_AUTH_MODE", "aat");
+
+        assertThat(dump.getResolvedAuthMode()).isEqualTo(AuthMode.Local);
+        assertThat(boot.getResolvedAuthMode()).isEqualTo(AuthMode.AAT);
+    }
+
+    @Test
+    public void writesTheServiceBusConfigOnJava21() {
+        Project project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        var task = project.getTasks().create("writeConfig", ServiceBusConfigExec.class);
+
+        assertThat(task.getJavaLauncher().get().getMetadata().getLanguageVersion().asInt()).isEqualTo(21);
+    }
+
     private CftlibExec task(String name) {
         Project project = ProjectBuilder.builder().build();
         project.getPlugins().apply("java");

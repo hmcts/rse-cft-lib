@@ -16,6 +16,10 @@ import org.gradle.api.tasks.JavaExec;
 public class ServiceBusConfigExec extends JavaExec {
     public List<String> features = new ArrayList<>();
 
+    public ServiceBusConfigExec() {
+        CftlibExec.useJava21(this);
+    }
+
     public void features(String... names) {
         features.addAll(Arrays.asList(names));
     }

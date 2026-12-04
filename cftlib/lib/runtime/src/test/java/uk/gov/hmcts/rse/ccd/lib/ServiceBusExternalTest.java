@@ -95,12 +95,22 @@ class ServiceBusExternalTest {
     @Test
     void writesTheConfigAnEmulatorStartedAlongsideCftlibReads(@TempDir Path dir) throws Exception {
         var file = dir.resolve("servicebus/Config.json");
-
-        ServiceBusConfigMain.main(new String[] {file.toString()});
+        var services = Files.writeString(dir.resolve("services.json"), """
+            {"Queues": [{"Name": "my-queue"}]}
+            """);
+        var before = BootConfig.get();
+        try {
+            ServiceBusConfigMain.run(new String[] {file.toString()},
+                Map.of("RSE_LIB_FEATURES", "servicebus", "RSE_LIB_SERVICEBUS_CONFIG", services.toString()));
+        } finally {
+            BootConfig.set(before);
+        }
 
         var namespace = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
             .getAsJsonObject("UserConfig").getAsJsonArray("Namespaces").get(0).getAsJsonObject();
         assertThat(namespace.get("Name").getAsString()).isEqualTo("sbemulatorns");
+        assertThat(namespace.getAsJsonArray("Queues").get(0).getAsJsonObject().get("Name").getAsString())
+            .isEqualTo("my-queue");
     }
 
     @Test
@@ -114,7 +124,7 @@ class ServiceBusExternalTest {
 
     @Test
     void theWriterNeedsAFile() {
-        assertThatThrownBy(() -> ServiceBusConfigMain.main(new String[0]))
+        assertThatThrownBy(() -> ServiceBusConfigMain.run(new String[0], Map.of()))
             .isInstanceOf(IllegalArgumentException.class);
     }
 }

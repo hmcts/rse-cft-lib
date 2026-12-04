@@ -138,7 +138,10 @@ public enum Service {
         // environment, so it reads cftlib's own variable, which is set under AAT auth.
         "--OIDC_ISSUER_FORGEROCK=${RSE_LIB_OIDC_ISSUER_FORGEROCK:${IDAM_API_URL}/o}",
         "--HMC_SYSTEM_USER_ID=" + Hmc.SYSTEM_USERNAME,
-        "--HMC_SYSTEM_USER_PASSWORD=" + Hmc.SYSTEM_PASSWORD
+        "--HMC_SYSTEM_USER_PASSWORD=" + Hmc.SYSTEM_PASSWORD,
+        // The adapter signs the user in with its own client, which AAT auth replaces with the build's.
+        "--idam.client.id=${RSE_LIB_HMC_IDAM_CLIENT_ID:hmc_hmi_inbound_adapter}",
+        "--IDAM_CLIENT_SECRET=${RSE_LIB_HMC_IDAM_CLIENT_SECRET:hmc_hmi_inbound_adapter_secret}"
     ),
     // Sends the hearing service's pending requests to HMI, which in cftlib is a stand-in in the runtime.
     hmcHmiOutboundAdapter(Feature.hmc,

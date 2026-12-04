@@ -81,6 +81,8 @@ public class CftLibPlugin implements Plugin<Project> {
         dumpDefinitions.environment("RSE_LIB_XUI", "off");
         dumpDefinitions.environment("RSE_LIB_XUI_MO", "off");
         dumpDefinitions.authMode = AuthMode.Local;
+        // It runs offline against the simulator, so RSE_LIB_AUTH_MODE for other tasks must not send it to AAT.
+        dumpDefinitions.authModeFixed = true;
         dumpDefinitions.getOutputs().upToDateWhen(x -> false);
 
         configureJacoco(project, createTestTask(project));

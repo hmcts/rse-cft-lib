@@ -115,7 +115,7 @@ public class Hearings {
     }
 
     private final CFTLibApiImpl api;
-    private final HttpClient http = HttpClient.newHttpClient();
+    private final HttpClient http = idamClient();
     private final Gson gson = new Gson();
 
     private Hearings(CFTLibApiImpl api) {
@@ -157,24 +157,25 @@ public class Hearings {
                 api.createIdamUser(user.username(), "caseworker", "hearing-manager");
                 userId = idamUserId(user.username());
             } else {
-                userId = lookUpUserId(HttpClient.newHttpClient(), idamUrl, user, SystemUsers.hmcClient(env));
+                userId = lookUpUserId(idamClient(), idamUrl, user, SystemUsers.hmcClient(env));
             }
             // HMC checks its callers' organisational role assignments. With no attributes this one covers every
-            // jurisdiction and case type.
-            api.configureRoleAssignments(new Gson().toJson(List.of(Map.of(
-                "id", userId,
-                "overrideAll", true,
-                "roleAssignments", List.of(Map.of(
-                    "roleType", "ORGANISATION",
-                    "roleName", "hearing-manager",
-                    "grantType", "STANDARD",
-                    "roleCategory", "ADMIN",
-                    "classification", "PUBLIC",
-                    "readOnly", false,
-                    "attributes", Map.of(),
-                    "authorisations", List.of()
-                ))
-            ))));
+            // jurisdiction and case type. With AAT auth the user is an account cftlib does not own, whose other role
+            // assignments must survive, so the assignment is only added if it is missing.
+            var assignments = new LinkedHashMap<String, Object>();
+            assignments.put("id", userId);
+            assignments.put(CftlibConfig.localAuth() ? "overrideAll" : "skipExisting", true);
+            assignments.put("roleAssignments", List.of(Map.of(
+                "roleType", "ORGANISATION",
+                "roleName", "hearing-manager",
+                "grantType", "STANDARD",
+                "roleCategory", "ADMIN",
+                "classification", "PUBLIC",
+                "readOnly", false,
+                "attributes", Map.of(),
+                "authorisations", List.of()
+            )));
+            api.configureRoleAssignments(new Gson().toJson(List.of(assignments)));
             instance = new Hearings(api);
         });
         thread.setName("cftlib hearings");
@@ -541,23 +542,53 @@ public class Hearings {
         }
     }
 
+    private static final Duration IDAM_CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration IDAM_REQUEST_TIMEOUT = Duration.ofSeconds(15);
+
+    /**
+     * A client for IDAM that gives up on a peer that never answers, so a hang is a failure the lookup retries.
+     */
+    static HttpClient idamClient() {
+        return HttpClient.newBuilder().connectTimeout(IDAM_CONNECT_TIMEOUT).build();
+    }
+
+    /**
+     * Whether retrying could change IDAM's answer. A 4xx other than a timeout or throttling is IDAM refusing the
+     * request.
+     */
+    static boolean refused(int status) {
+        return status >= 400 && status < 500 && status != 408 && status != 429;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parseObject(String body) {
+        try {
+            var parsed = new Gson().fromJson(body, Map.class);
+            return parsed == null ? Map.of() : parsed;
+        } catch (RuntimeException e) {
+            return Map.of();
+        }
+    }
+
     @SneakyThrows
     private static String userInfoId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
                                      SystemUsers.Credentials client) {
         var token = passwordToken(http, idamUrl, user, client);
         var response = http.send(HttpRequest.newBuilder(URI.create(idamUrl + "/o/userinfo"))
                 .header("Authorization", "Bearer " + token)
+                .timeout(IDAM_REQUEST_TIMEOUT)
                 .GET()
                 .build(),
             HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) {
-            throw new IllegalStateException("IDAM would not say who " + user.username() + " is: "
-                + response.statusCode());
+        var status = response.statusCode();
+        if (status != 200) {
+            var message = "IDAM would not say who " + user.username() + " is: " + status;
+            throw refused(status) ? new IdamRefusedException(message) : new IllegalStateException(message);
         }
-        var info = new Gson().fromJson(response.body(), Map.class);
-        var id = info.get("uid") != null ? info.get("uid") : info.get("sub");
+        var id = parseObject(response.body()).get("uid");
         if (id == null) {
-            throw new IllegalStateException("IDAM's userinfo for " + user.username() + " has no uid.");
+            throw new IdamRefusedException("IDAM's userinfo for " + user.username() + " has no uid, which role "
+                + "assignments are made against.");
         }
         return id.toString();
     }
@@ -578,13 +609,15 @@ public class Hearings {
             .toList());
         var response = http.send(HttpRequest.newBuilder(URI.create(idamUrl + "/o/token"))
                 .header("Content-Type", "application/x-www-form-urlencoded")
+                .timeout(IDAM_REQUEST_TIMEOUT)
                 .POST(HttpRequest.BodyPublishers.ofString(encoded))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
-        var token = new Gson().fromJson(response.body(), Map.class).get("access_token");
+        var status = response.statusCode();
+        var token = status == 200 ? parseObject(response.body()).get("access_token") : null;
         if (token == null) {
-            var message = "IDAM gave no token for " + user.username() + ": " + response.statusCode();
-            throw response.statusCode() == 400 || response.statusCode() == 401
+            var message = "IDAM gave no token for " + user.username() + ": " + status;
+            throw refused(status)
                 ? new IdamRefusedException(message + ". Check the user's password and the IDAM client's id and secret.")
                 : new IllegalStateException(message);
         }
