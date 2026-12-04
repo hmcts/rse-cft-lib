@@ -50,13 +50,37 @@ public class FeatureTest {
         var project = ProjectBuilder.builder().build();
         project.getPlugins().apply("java");
         var task = project.getTasks().create("bootWithCCD", CftlibExec.class);
-        task.features("wa", "servicebus");
+        task.features("refData", "servicebus");
 
         assertThatThrownBy(task::checkFeaturesSupportAuthMode)
             .isInstanceOf(InvalidUserDataException.class)
-            .hasMessageContaining("features need authMode = AuthMode.Local");
+            .hasMessageContaining("The refData feature needs authMode = AuthMode.Local");
 
         task.authMode = AuthMode.Local;
         task.checkFeaturesSupportAuthMode();
+    }
+
+    @Test
+    public void workAllocationAndHearingsRunWithAatAuth() {
+        var project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        var task = project.getTasks().create("bootWithCCD", CftlibExec.class);
+        task.features("wa", "hmc");
+
+        task.checkFeaturesSupportAuthMode();
+
+        assertThat(task.getResolvedFeatures()).contains(Feature.wa, Feature.hmc, Feature.localServices,
+            Feature.servicebus).doesNotContain(Feature.refData);
+    }
+
+    @Test
+    public void hearingsBringTheReferenceDataStandInOnlyWithLocalAuth() {
+        var project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        var task = project.getTasks().create("bootWithCCD", CftlibExec.class);
+        task.features("hmc");
+        task.authMode = AuthMode.Local;
+
+        assertThat(task.getResolvedFeatures()).contains(Feature.refData);
     }
 }

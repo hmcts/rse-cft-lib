@@ -1,7 +1,7 @@
 
 with entries(val) as (select jsonb_array_elements(?::jsonb))
-, rows(actor_id, overrideAll, replaceOrganisationRoles, val) as (
-  select val->>'id', val->>'overrideAll', val->>'replaceOrganisationRoles', jsonb_array_elements(val->'roleAssignments')
+, rows(actor_id, overrideAll, replaceOrganisationRoles, skipExisting, val) as (
+  select val->>'id', val->>'overrideAll', val->>'replaceOrganisationRoles', val->>'skipExisting', jsonb_array_elements(val->'roleAssignments')
   from entries
 ), clean as (
   -- Optionally clean existing role assignments if requested: all of them, or only the organisational ones, as
@@ -38,6 +38,11 @@ insert into role_assignment
       attributes jsonb,
       authorisations text[]
     )
+  -- Optionally leave an assignment the actor already has, attributes included, so a user cftlib does not own keeps everything else.
+  where not (coalesce(skipExisting::boolean, false) and exists (
+    select 1 from role_assignment ra
+    where ra.actor_id = rows.actor_id and ra.role_type = r."roleType" and ra.role_name = r."roleName"
+      and ra.grant_type = r."grantType" and ra.attributes = r.attributes))
   returning actor_id
 )
 insert into actor_cache_control

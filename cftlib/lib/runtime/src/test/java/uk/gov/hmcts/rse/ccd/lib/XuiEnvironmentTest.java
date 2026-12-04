@@ -313,6 +313,42 @@ class XuiEnvironmentTest {
     }
 
     @Test
+    void theHmcFeatureKeepsTheLocalIdamAndS2sOverInheritedAatOnes() {
+        var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "servicebus,localServices,hmc",
+            "XUI_S2S_URL", "http://rpe-service-auth-provider-aat.service.core-compute-aat.internal",
+            "XUI_IDAM_API_URL", "https://idam-api.aat.platform.hmcts.net");
+
+        assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_S2S", "http://localhost:8489")
+            .containsEntry("SERVICES_IDAM_API_URL", "http://localhost:5062");
+    }
+
+    @Test
+    void theWaFeaturePointsManageCasesAtTheLocalTaskApiWithAatAuth() {
+        var source = Map.of("RSE_LIB_FEATURES", "camunda,localServices,wa");
+
+        assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_WORK_ALLOCATION_TASK_API", "http://localhost:8087")
+            .containsEntry("HEALTH_WORK_ALLOCATION_TASK_API", "http://localhost:8087/health");
+    }
+
+    @Test
+    void theBuildsOwnTaskApiWinsOverTheLocalOneWithAatAuth() {
+        var source = Map.of("RSE_LIB_FEATURES", "camunda,localServices,wa",
+            "SERVICES_WORK_ALLOCATION_TASK_API", "http://task-api");
+
+        assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_WORK_ALLOCATION_TASK_API", "http://task-api");
+    }
+
+    @Test
+    void withoutTheWaFeatureManageCasesKeepsAatsTaskApiWithAatAuth() {
+        assertThat(XuiEnvironment.manageCases(Map.of(), XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_WORK_ALLOCATION_TASK_API",
+                "http://wa-task-management-api-aat.service.core-compute-aat.internal");
+    }
+
+    @Test
     void withoutTheHmcFeatureManageCasesKeepsAatsHearingService() {
         var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "wa");
 
@@ -359,6 +395,36 @@ class XuiEnvironmentTest {
                 .containsEntry("NODE_OPTIONS", "--require \""
                     + XuiEnvironment.hostHearingsPreload().toString().replace('\\', '/') + "\"");
         }, HearingsService.of("civil", 4000, "AAA7"));
+    }
+
+    @Test
+    void manageCasesCallsTheLocalHearingServiceWithAatAuthToo() {
+        var aat = Map.of("RSE_LIB_FEATURES", "hmc");
+
+        assertThat(XuiEnvironment.manageCases(aat, XuiEnvironment.Network.DOCKER, 3000))
+            .containsEntry("SERVICES_HMC_HEARINGS_COMPONENT_API", "http://host.docker.internal:4561")
+            .containsEntry("SERVICES_IDAM_API_URL", "https://idam-api.aat.platform.hmcts.net");
+        assertThat(XuiEnvironment.manageCases(aat, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_HMC_HEARINGS_COMPONENT_API", "http://localhost:4561");
+        withHearingsServices(() -> assertThat(XuiEnvironment.manageCases(aat, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("CFTLIB_HEARINGS_SERVICES",
+                "[{\"jurisdiction\":\"CIVIL\",\"serviceApi\":\"http://localhost:4000\"}]"),
+            HearingsService.of("civil", 4000, "AAA7"));
+    }
+
+    @Test
+    void buildsHearingsComponentWinsWithAatAuth() {
+        var source = Map.of("RSE_LIB_FEATURES", "hmc", "XUI_SERVICES_HMC_HEARINGS_COMPONENT_API", "http://hmc");
+
+        assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_HMC_HEARINGS_COMPONENT_API", "http://hmc");
+    }
+
+    @Test
+    void manageCasesKeepsAatsHearingServiceWithAatAuthWithoutTheHmcFeature() {
+        assertThat(XuiEnvironment.manageCases(Map.of(), XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_HMC_HEARINGS_COMPONENT_API",
+                "http://hmc-cft-hearing-service-aat.service.core-compute-aat.internal");
     }
 
     @Test

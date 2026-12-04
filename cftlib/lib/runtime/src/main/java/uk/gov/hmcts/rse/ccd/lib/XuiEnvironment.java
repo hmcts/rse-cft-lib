@@ -166,7 +166,7 @@ final class XuiEnvironment {
         env.put("SERVICES_JUDICIAL_BOOKING_API_PATH", value(source, "SERVICES_JUDICIAL_BOOKING_API_PATH",
             "http://am-judicial-booking-service-aat.service.core-compute-aat.internal"));
 
-        var services = "localAuth".equals(source.get("RSE_LIB_AUTH-MODE")) && Features.enabled(source, "hmc")
+        var services = Features.enabled(source, "hmc")
             ? BootConfig.get().hearingsServices() : List.<HearingsService>of();
         if (!services.isEmpty()) {
             if (services.stream().anyMatch(service -> service.jurisdiction().equalsIgnoreCase("PRIVATELAW"))
@@ -390,7 +390,15 @@ final class XuiEnvironment {
      */
     private static Map<String, String> withLocalAuth(Map<String, String> source, Network network) {
         if (!"localAuth".equals(source.get("RSE_LIB_AUTH-MODE"))) {
-            return source;
+            // ExUI keeps AAT's IDAM and S2S, but AAT's hearing service and task API cannot see the cases in cftlib's
+            // CCD, so ExUI calls the ones in this JVM when the build runs them.
+            var resolved = new LinkedHashMap<>(source);
+            withLocalHearings(resolved, source, network);
+            if (Features.enabled(source, "wa")) {
+                resolved.put("SERVICES_WORK_ALLOCATION_TASK_API", value(source, "SERVICES_WORK_ALLOCATION_TASK_API",
+                    "http://" + jvmHost(source, network) + ":8087"));
+            }
+            return resolved;
         }
         var host = "http://" + jvmHost(source, network);
         var runtime = host + ":5062";
@@ -400,11 +408,7 @@ final class XuiEnvironment {
         resolved.put("XUI_IDAM_API_URL", runtime);
         resolved.put("XUI_IDAM_LOGIN_URL", xuiIdamLoginUrl(source));
         resolved.put("SERVICES_WORK_ALLOCATION_TASK_API", host + ":8087");
-        if (Features.enabled(source, "hmc")) {
-            // The hearings tab and its journeys call HMC, which the hmc feature runs on the port it pins.
-            resolved.put("XUI_SERVICES_HMC_HEARINGS_COMPONENT_API",
-                value(source, "XUI_SERVICES_HMC_HEARINGS_COMPONENT_API", host + ":" + Hearings.HEARING_SERVICE_PORT));
-        }
+        withLocalHearings(resolved, source, network);
         if (Features.enabled(source, "refData")) {
             // The reference data stand-in is in the runtime, on the S2S port.
             var refData = host + ":" + value(source, "RSE_LIB_S2S_PORT", "8489");
@@ -417,6 +421,17 @@ final class XuiEnvironment {
         resolved.put("XUI_DOCUMENTS_API", value(source, "XUI_DOCUMENTS_API", runtime));
         resolved.put("XUI_DOCUMENTS_API_V2", value(source, "XUI_DOCUMENTS_API_V2", runtime));
         return resolved;
+    }
+
+    /**
+     * Points ExUI at the hearing service in this JVM when the build runs hmc, unless the build names one itself. Only
+     * that key is written, so whatever {@code resolved} already holds stays as it is.
+     */
+    private static void withLocalHearings(Map<String, String> resolved, Map<String, String> source, Network network) {
+        if (Features.enabled(source, "hmc")) {
+            var key = "XUI_SERVICES_HMC_HEARINGS_COMPONENT_API";
+            resolved.put(key, value(source, key, "http://" + jvmHost(source, network) + ":" + Hearings.HEARING_SERVICE_PORT));
+        }
     }
 
     private static void passThrough(Map<String, String> env, Map<String, String> source, String key) {

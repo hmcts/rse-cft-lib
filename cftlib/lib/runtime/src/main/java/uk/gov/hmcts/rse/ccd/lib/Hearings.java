@@ -47,15 +47,14 @@ import org.awaitility.core.ConditionTimeoutException;
  * by itself with RSE_LIB_HMI_AUTO_RESPOND.
  */
 public class Hearings {
-    static final String SYSTEM_USERNAME = "hmc-system-user@cftlib.local";
-    static final String SYSTEM_PASSWORD = "password";
     // The port Service.hmcHmiInboundAdapter pins.
     static final String INBOUND_ADAPTER_URL = "http://localhost:4559";
+    // The inbound adapter's name to the service auth provider, whose one time password secret it holds.
+    static final String INBOUND_ADAPTER_S2S_NAME = "hmc_hmi_inbound_adapter";
     // The port Service.hmcCftHearingService pins.
     static final int HEARING_SERVICE_PORT = 4561;
     // The hearing service's database, as Service.Hmc names it.
     static final String HMC_DATABASE = "hmc_cft_hearing_service";
-    static final String IDAM_URL = "http://localhost:5062";
     // In java.io.tmpdir, as the hmcCftHearingService service's arguments expect.
     static final String ROOM_ATTRIBUTES_FILE = "cftlib-hmc-room-attributes.json";
     static final String AUTO_RESPOND = "RSE_LIB_HMI_AUTO_RESPOND";
@@ -118,7 +117,7 @@ public class Hearings {
     }
 
     private final CFTLibApiImpl api;
-    private final HttpClient http = HttpClient.newHttpClient();
+    private final HttpClient http = TokenSupport.client();
     private final Gson gson = new Gson();
 
     private Hearings(CFTLibApiImpl api) {
@@ -152,23 +151,33 @@ public class Hearings {
         }
         var thread = new Thread(() -> {
             ControlPlane.waitForBoot();
-            api.createIdamUser(SYSTEM_USERNAME, "caseworker", "hearing-manager");
+            var env = System.getenv();
+            var user = SystemUsers.hmc(env);
+            var idamUrl = idamUrl(env);
+            String userId;
+            if (CftlibConfig.localAuth()) {
+                api.createIdamUser(user.username(), "caseworker", "hearing-manager");
+                userId = idamUserId(user.username());
+            } else {
+                userId = lookUpUserId(TokenSupport.client(), idamUrl, user, SystemUsers.hmcClient(env));
+            }
             // HMC checks its callers' organisational role assignments. With no attributes this one covers every
-            // jurisdiction and case type.
-            api.configureRoleAssignments(new Gson().toJson(List.of(Map.of(
-                "id", idamUserId(SYSTEM_USERNAME),
-                "overrideAll", true,
-                "roleAssignments", List.of(Map.of(
-                    "roleType", "ORGANISATION",
-                    "roleName", "hearing-manager",
-                    "grantType", "STANDARD",
-                    "roleCategory", "ADMIN",
-                    "classification", "PUBLIC",
-                    "readOnly", false,
-                    "attributes", Map.of(),
-                    "authorisations", List.of()
-                ))
-            ))));
+            // jurisdiction and case type. With AAT auth the user is an account cftlib does not own, whose other role
+            // assignments must survive, so the assignment is only added if it is missing.
+            var assignments = new LinkedHashMap<String, Object>();
+            assignments.put("id", userId);
+            assignments.put(CftlibConfig.localAuth() ? "overrideAll" : "skipExisting", true);
+            assignments.put("roleAssignments", List.of(Map.of(
+                "roleType", "ORGANISATION",
+                "roleName", "hearing-manager",
+                "grantType", "STANDARD",
+                "roleCategory", "ADMIN",
+                "classification", "PUBLIC",
+                "readOnly", false,
+                "attributes", Map.of(),
+                "authorisations", List.of()
+            )));
+            api.configureRoleAssignments(new Gson().toJson(List.of(assignments)));
             instance = new Hearings(api);
         });
         thread.setName("cftlib hearings");
@@ -349,7 +358,7 @@ public class Hearings {
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + systemUserToken())
                 // HMI reaches HMC through the API gateway.
-                .header("ServiceAuthorization", api.generateDummyS2SToken("api_gw"))
+                .header("ServiceAuthorization", s2sTokenForAdapter())
                 .PUT(HttpRequest.BodyPublishers.ofString(body))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
@@ -476,25 +485,143 @@ public class Hearings {
         return "http://localhost:" + port + "/cases/case-details/" + caseReference;
     }
 
+    /**
+     * IDAM's address: the simulator's when cftlib runs it, otherwise the IDAM_API_URL the build or cftlib chose.
+     */
+    static String idamUrl(Map<String, String> env) {
+        if (SystemUsers.localAuth(env)) {
+            // CftlibExec sets IDAM_API_URL as a placeholder over this, which is no address until Spring resolves it.
+            var simulator = env.get("IDAM_SIMULATOR_BASE_URL");
+            return simulator == null || simulator.isBlank() ? "http://localhost:5062" : simulator.trim();
+        }
+        var url = System.getProperty("IDAM_API_URL", env.get("IDAM_API_URL"));
+        return url == null || url.isBlank() ? "https://idam-api.aat.platform.hmcts.net" : url.trim();
+    }
+
+    private static final Duration LISTING_TOKEN_TIMEOUT = Duration.ofMinutes(1);
+    private TokenSupport.CachedToken idamToken;
+    private TokenSupport.CachedToken s2sToken;
+
     // The inbound adapter checks its caller's token against IDAM, so it needs a real one rather than a dummy.
+    private synchronized String systemUserToken() {
+        if (idamToken == null || !idamToken.usable(Instant.now())) {
+            var env = System.getenv();
+            var user = SystemUsers.hmc(env);
+            var client = SystemUsers.hmcClient(env);
+            var url = idamUrl(env);
+            idamToken = TokenSupport.retrying("IDAM did not give a token for " + user.username(),
+                LISTING_TOKEN_TIMEOUT, Duration.ofSeconds(1), () -> fetchPasswordToken(http, url, user, client));
+        }
+        return idamToken.value();
+    }
+
+    /**
+     * The service token the inbound adapter expects from HMI's gateway. Cftlib's own service auth provider accepts a
+     * dummy one, but AAT's checks the adapter's own service name and one time password.
+     */
+    private synchronized String s2sTokenForAdapter() {
+        var env = System.getenv();
+        if (CftlibConfig.localAuth()) {
+            return api.generateDummyS2SToken("api_gw");
+        }
+        if (s2sToken == null || !s2sToken.usable(Instant.now())) {
+            var url = s2sUrl(env);
+            var secret = SystemUsers.hmiInboundAdapterS2sSecret(env);
+            s2sToken = TokenSupport.retrying("The service auth provider did not lease a token for "
+                + INBOUND_ADAPTER_S2S_NAME, LISTING_TOKEN_TIMEOUT, Duration.ofSeconds(1),
+                () -> TokenSupport.leaseS2sToken(http, url, INBOUND_ADAPTER_S2S_NAME, secret, Instant.now()));
+        }
+        return s2sToken.value();
+    }
+
+    static String s2sUrl(Map<String, String> env) {
+        return SystemUsers.s2sUrl(env);
+    }
+
+    /**
+     * The id AAT's IDAM gives the user, which is what role assignments for it are made against. IDAM can be briefly
+     * unavailable as a pod starts, so failures are retried with backoff, but a refused user or client is not.
+     */
+    static String lookUpUserId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
+                               SystemUsers.Credentials client) {
+        return lookUpUserId(http, idamUrl, user, client, Duration.ofMinutes(5), Duration.ofSeconds(1));
+    }
+
+    static String lookUpUserId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
+                               SystemUsers.Credentials client, Duration timeout, Duration firstDelay) {
+        return TokenSupport.retrying("IDAM did not say who " + user.username() + " is", timeout, firstDelay,
+            () -> userInfoId(http, idamUrl, user, client));
+    }
+
+    /**
+     * IDAM refused the user or the client, which retrying will not change.
+     */
+    static class IdamRefusedException extends TokenSupport.RefusedException {
+        IdamRefusedException(String message) {
+            super(message);
+        }
+    }
+
     @SneakyThrows
-    private String systemUserToken() {
+    private static String userInfoId(HttpClient http, String idamUrl, SystemUsers.Credentials user,
+                                     SystemUsers.Credentials client) {
+        var token = fetchPasswordToken(http, idamUrl, user, client).value();
+        var response = http.send(HttpRequest.newBuilder(URI.create(idamUrl + "/o/userinfo"))
+                .header("Authorization", "Bearer " + token)
+                .timeout(TokenSupport.REQUEST_TIMEOUT)
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+        var status = response.statusCode();
+        if (status != 200) {
+            var message = "IDAM would not say who " + user.username() + " is: " + status;
+            throw TokenSupport.refused(status) ? new IdamRefusedException(message) : new IllegalStateException(message);
+        }
+        var id = TokenSupport.parseObject(response.body()).get("uid");
+        if (id == null) {
+            throw new IdamRefusedException("IDAM's userinfo for " + user.username() + " has no uid, which role "
+                + "assignments are made against.");
+        }
+        return id.toString();
+    }
+
+    /**
+     * A token for the user, from IDAM's password grant. A refusal, or an answer that is no token, is not retried.
+     */
+    @SneakyThrows
+    static TokenSupport.CachedToken fetchPasswordToken(HttpClient http, String idamUrl,
+                                                       SystemUsers.Credentials user,
+                                                       SystemUsers.Credentials client) {
         var form = Map.of(
             "grant_type", "password",
-            "username", SYSTEM_USERNAME,
-            "password", SYSTEM_PASSWORD,
-            "client_id", "hmi",
-            "client_secret", "hmi",
+            "username", user.username(),
+            "password", user.password(),
+            "client_id", client.username(),
+            "client_secret", client.password(),
             "scope", "openid profile roles"
         );
         var encoded = String.join("&", form.entrySet().stream()
             .map(e -> e.getKey() + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
             .toList());
-        var response = http.send(HttpRequest.newBuilder(URI.create(IDAM_URL + "/o/token"))
+        var now = Instant.now();
+        var response = http.send(HttpRequest.newBuilder(URI.create(idamUrl + "/o/token"))
                 .header("Content-Type", "application/x-www-form-urlencoded")
+                .timeout(TokenSupport.REQUEST_TIMEOUT)
                 .POST(HttpRequest.BodyPublishers.ofString(encoded))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
-        return gson.fromJson(response.body(), Map.class).get("access_token").toString();
+        var status = response.statusCode();
+        var body = status == 200 ? TokenSupport.parseObject(response.body()) : Map.<String, Object>of();
+        var token = body.get("access_token");
+        if (token == null) {
+            var message = "IDAM gave no token for " + user.username() + ": " + status;
+            var hint = ". Check the user's password and the IDAM client's id and secret.";
+            throw status == 200 || TokenSupport.refused(status)
+                ? new IdamRefusedException(message + hint)
+                : new IllegalStateException(message);
+        }
+        var lifetime = body.get("expires_in") instanceof Number n ? Duration.ofSeconds(n.longValue())
+            : Duration.ofMinutes(5);
+        return new TokenSupport.CachedToken(token.toString(), now.plus(lifetime));
     }
 }

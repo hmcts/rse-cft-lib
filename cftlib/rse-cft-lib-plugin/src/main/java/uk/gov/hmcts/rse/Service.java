@@ -59,6 +59,8 @@ public enum Service {
         "--IDAM_URL=${IDAM_API_URL}",
         "--WA_SYSTEM_USERNAME=" + Wa.SYSTEM_USERNAME,
         "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD,
+        "--WA_IDAM_CLIENT_ID=" + Wa.IDAM_CLIENT_ID,
+        "--WA_IDAM_CLIENT_SECRET=" + Wa.IDAM_CLIENT_SECRET,
         // cftlib posts case events to /messages rather than through Service Bus, so the consumers stay off.
         "--AZURE_SERVICE_BUS_CONNECTION_STRING=unused",
         "--AZURE_SERVICE_BUS_DLQ_FEATURE_TOGGLE=false",
@@ -92,6 +94,8 @@ public enum Service {
         "--IDAM_URL=${IDAM_API_URL}",
         "--WA_SYSTEM_USERNAME=" + Wa.SYSTEM_USERNAME,
         "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD,
+        "--WA_IDAM_CLIENT_ID=" + Wa.IDAM_CLIENT_ID,
+        "--WA_IDAM_CLIENT_SECRET=" + Wa.IDAM_CLIENT_SECRET,
         "--WA_INITIATE_TASKS_ON_CREATE_ENABLED=true"
     ),
     // Takes hearing requests, sends them to HMI through the outbound adapter and publishes hearing updates to the
@@ -130,10 +134,15 @@ public enum Service {
         "--HMC_SERVICE_BUS_QUEUE=" + Hmc.FROM_HMI_QUEUE,
         "--IDAM_OIDC_URL=${IDAM_API_URL}",
         "--idam.oidc.url=${IDAM_API_URL}",
-        // HMI's tokens come from ForgeRock in an environment.
-        "--OIDC_ISSUER_FORGEROCK=${IDAM_API_URL}/o",
+        // HMI's tokens come from ForgeRock in an environment. This argument shadows any OIDC_ISSUER_FORGEROCK in the
+        // environment, so it reads cftlib's own variable, which is set under AAT auth.
+        "--OIDC_ISSUER_FORGEROCK=${RSE_LIB_OIDC_ISSUER_FORGEROCK:${IDAM_API_URL}/o}",
         "--HMC_SYSTEM_USER_ID=" + Hmc.SYSTEM_USERNAME,
-        "--HMC_SYSTEM_USER_PASSWORD=" + Hmc.SYSTEM_PASSWORD
+        "--HMC_SYSTEM_USER_PASSWORD=" + Hmc.SYSTEM_PASSWORD,
+        // The adapter signs the user in with its own client, which AAT auth replaces with the build's.
+        "--HMI_INBOUND_ADAPTER_S2S_AUTHORISED_SERVICES=api_gw,hmc_hmi_inbound_adapter",
+        "--idam.client.id=${RSE_LIB_HMC_IDAM_CLIENT_ID:hmc_hmi_inbound_adapter}",
+        "--IDAM_CLIENT_SECRET=${RSE_LIB_HMC_IDAM_CLIENT_SECRET:hmc_hmi_inbound_adapter_secret}"
     ),
     // Sends the hearing service's pending requests to HMI, which in cftlib is a stand-in in the runtime.
     hmcHmiOutboundAdapter(Feature.hmc,
@@ -197,7 +206,9 @@ public enum Service {
                 "--OPEN_ID_IDAM_URL=${IDAM_API_URL}",
                 "--IDAM_URL=${IDAM_API_URL}",
                 "--WA_SYSTEM_USERNAME=" + Wa.SYSTEM_USERNAME,
-                "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD
+                "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD,
+                "--WA_IDAM_CLIENT_ID=" + Wa.IDAM_CLIENT_ID,
+                "--WA_IDAM_CLIENT_SECRET=" + Wa.IDAM_CLIENT_SECRET
             );
         }
         return List.of();
@@ -206,8 +217,10 @@ public enum Service {
     // Settings the WA services share. The runtime creates the system user when the wa feature is on.
     static final class Wa {
         static final String CAMUNDA_URL = "http://localhost:${CAMUNDA_PORT:8999}/engine-rest";
-        static final String SYSTEM_USERNAME = "wa-system-user@cftlib.local";
-        static final String SYSTEM_PASSWORD = "password";
+        static final String SYSTEM_USERNAME = "${RSE_LIB_WA_SYSTEM_USERNAME:wa-system-user@cftlib.local}";
+        static final String SYSTEM_PASSWORD = "${RSE_LIB_WA_SYSTEM_PASSWORD:password}";
+        static final String IDAM_CLIENT_ID = "${RSE_LIB_WA_IDAM_CLIENT_ID:wa}";
+        static final String IDAM_CLIENT_SECRET = "${RSE_LIB_WA_IDAM_CLIENT_SECRET:something}";
     }
 
     // Settings the HMC services share. The runtime creates the system user and serves HMI when the hmc feature is on.
@@ -219,8 +232,8 @@ public enum Service {
         static final String TO_CFT_TOPIC = "hmc-to-cft";
         static final String HMI_URL = "http://localhost:${RSE_LIB_S2S_PORT:8489}/hmi";
         static final String TOKEN_PATH = "/oauth2/token";
-        static final String SYSTEM_USERNAME = "hmc-system-user@cftlib.local";
-        static final String SYSTEM_PASSWORD = "password";
+        static final String SYSTEM_USERNAME = "${RSE_LIB_HMC_SYSTEM_USERNAME:hmc-system-user@cftlib.local}";
+        static final String SYSTEM_PASSWORD = "${RSE_LIB_HMC_SYSTEM_PASSWORD:password}";
         // The services that call HMC in an environment, which a build can replace with RSE_LIB_HMC_S2S_SERVICES.
         static final String S2S_AUTHORISED_SERVICES = "${RSE_LIB_HMC_S2S_SERVICES:xui_webapp,hmc_hmi_inbound_adapter,"
             + "civil_service,et_cos,et_hearings_api,ia_hearings_api,prl_cos_api,prl-cos-api,sscs,fis_hmc_api,pcs_api,"

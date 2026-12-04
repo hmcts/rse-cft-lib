@@ -2,6 +2,7 @@ package uk.gov.hmcts.rse.ccd.lib;
 
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Resolves which implementation provides each cftlib dependency.
@@ -28,6 +29,11 @@ public final class CftlibConfig {
         EXTERNAL
     }
 
+    public enum ServiceBusMode {
+        DOCKER,
+        EXTERNAL
+    }
+
     public enum XuiMode {
         DOCKER,
         PROCESS,
@@ -51,6 +57,38 @@ public final class CftlibConfig {
 
     public static EsMode esMode() {
         return parse(EsMode.class, "RSE_LIB_ES", processMode() ? EsMode.STUB : EsMode.DOCKER);
+    }
+
+    public static ServiceBusMode serviceBusMode() {
+        return serviceBusMode(System.getenv());
+    }
+
+    static ServiceBusMode serviceBusMode(Map<String, String> env) {
+        return parse(env, ServiceBusMode.class, "RSE_LIB_SERVICEBUS", ServiceBusMode.DOCKER);
+    }
+
+    /**
+     * Where the emulator's health endpoint is. The emulator cftlib starts is always on localhost.
+     */
+    public static String serviceBusHost() {
+        return serviceBusHost(System.getenv());
+    }
+
+    static String serviceBusHost(Map<String, String> env) {
+        var host = env.get("RSE_LIB_SERVICEBUS_HOST");
+        if (serviceBusMode(env) != ServiceBusMode.EXTERNAL || host == null || host.isBlank()) {
+            return "localhost";
+        }
+        return host.trim();
+    }
+
+    public static int serviceBusHttpPort() {
+        return serviceBusHttpPort(System.getenv());
+    }
+
+    static int serviceBusHttpPort(Map<String, String> env) {
+        var port = env.get("SERVICEBUS_HTTP_PORT");
+        return port == null || port.isBlank() ? 5300 : Integer.parseInt(port.trim());
     }
 
     public static XuiMode xuiMode() {
@@ -102,7 +140,11 @@ public final class CftlibConfig {
     }
 
     private static <T extends Enum<T>> T parse(Class<T> type, String var, T defaultValue) {
-        var value = System.getenv(var);
+        return parse(System.getenv(), type, var, defaultValue);
+    }
+
+    private static <T extends Enum<T>> T parse(Map<String, String> env, Class<T> type, String var, T defaultValue) {
+        var value = env.get(var);
         if (value == null || value.isBlank()) {
             return defaultValue;
         }

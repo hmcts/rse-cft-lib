@@ -81,9 +81,12 @@ public class CftLibPlugin implements Plugin<Project> {
         dumpDefinitions.environment("RSE_LIB_XUI", "off");
         dumpDefinitions.environment("RSE_LIB_XUI_MO", "off");
         dumpDefinitions.authMode = AuthMode.Local;
+        // It runs offline against the simulator, so RSE_LIB_AUTH_MODE for other tasks must not send it to AAT.
+        dumpDefinitions.authModeFixed = true;
         dumpDefinitions.getOutputs().upToDateWhen(x -> false);
 
         configureJacoco(project, createTestTask(project));
+        createServiceBusConfigTask(project, manifestTask);
         createCftlibJarTask(project);
     }
 
@@ -251,6 +254,22 @@ public class CftLibPlugin implements Plugin<Project> {
         return exec;
     }
 
+    /**
+     * For a Service Bus emulator that cftlib does not start, which reads its config as it starts.
+     */
+    private void createServiceBusConfigTask(Project project, ManifestTask hostAppManifestTask) {
+        var exec = project.getTasks().create("writeServiceBusConfig", ServiceBusConfigExec.class);
+        exec.setDescription("Writes the Service Bus emulator's Config.json for an emulator cftlib does not start.");
+        exec.getMainClass().set("uk.gov.hmcts.rse.ccd.lib.ServiceBusConfigMain");
+        var output = cftlibBuildDir(project).file("servicebus/Config.json").getAsFile();
+        var libTest = cftlibBuildDir(project).file("libTest").getAsFile();
+        exec.dependsOn(hostAppManifestTask, "manifestTest", "cftlibClasses", "cftlibTestClasses");
+        exec.args(output, getHostApplicationManifestFile(project), libTest);
+        exec.getOutputs().upToDateWhen(x -> false);
+        exec.doFirst(x -> exec.classpath(detachedConfiguration(project,
+            libDependencies(project, "runtime", "bootstrapper"))));
+    }
+
     private void createManifestTasks(Project project) {
         {
             // Runtime is always the first manifest
@@ -377,10 +396,10 @@ public class CftLibPlugin implements Plugin<Project> {
             .toList());
         // authMode is set by the consuming build after this task is created, so the idam simulator
         // can only be resolved once the task graph is built.
-        j.dependsOn((Callable<Object>) () -> j.authMode == AuthMode.Local
+        j.dependsOn((Callable<Object>) () -> j.getResolvedAuthMode() == AuthMode.Local
             ? localAuthManifestTask
             : List.of());
-        j.getArgumentProviders().add(() -> j.authMode == AuthMode.Local
+        j.getArgumentProviders().add(() -> j.getResolvedAuthMode() == AuthMode.Local
             ? List.of(localAuthManifest.getAbsolutePath())
             : List.of());
         // The services of the task's features, decided once the build script has configured the task.

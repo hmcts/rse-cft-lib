@@ -46,7 +46,7 @@ public final class BootConfig implements CFTLibBoot {
      * once.
      */
     @SneakyThrows
-    static BootConfig load(List<String> manifests, Set<String> features) {
+    public static BootConfig load(List<String> manifests, Set<String> features) {
         var config = new BootConfig();
         var ran = new LinkedHashSet<String>();
         var thread = Thread.currentThread();

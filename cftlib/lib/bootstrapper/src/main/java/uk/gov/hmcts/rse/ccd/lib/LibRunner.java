@@ -138,6 +138,38 @@ public class LibRunner {
         }
     }
 
+    /**
+     * The system users of the wa and hmc features, for the services that sign in as them. Fails the boot when AAT's
+     * IDAM is in use and the build has not said which users.
+     */
+    static void setSystemUserProperties(Map<String, String> env) {
+        if (Features.enabled(env, "wa")) {
+            var wa = SystemUsers.wa(env);
+            System.setProperty("RSE_LIB_WA_SYSTEM_USERNAME", wa.username());
+            System.setProperty("RSE_LIB_WA_SYSTEM_PASSWORD", wa.password());
+            SystemUsers.requireS2sSecrets(env, "wa", "S2S_SECRET_CASE_EVENT_HANDLER", "S2S_SECRET_WORKFLOW_API",
+                "S2S_SECRET_TASK_MONITOR", "S2S_SECRET_TASK_MANAGEMENT_API");
+            var client = SystemUsers.waClient(env);
+            System.setProperty("RSE_LIB_WA_IDAM_CLIENT_ID", client.username());
+            System.setProperty("RSE_LIB_WA_IDAM_CLIENT_SECRET", client.password());
+        }
+        if (Features.enabled(env, "hmc")) {
+            var hmc = SystemUsers.hmc(env);
+            System.setProperty("RSE_LIB_HMC_SYSTEM_USERNAME", hmc.username());
+            System.setProperty("RSE_LIB_HMC_SYSTEM_PASSWORD", hmc.password());
+            SystemUsers.requireS2sSecrets(env, "hmc", "IDAM_KEY_CFT_HEARING_SERVICE");
+            SystemUsers.hmiInboundAdapterS2sSecret(env);
+            SystemUsers.s2sUrl(env);
+            var client = SystemUsers.hmcClient(env);
+            // The inbound adapter signs the user in with this client. With the simulator it keeps its own, which the
+            // simulator accepts.
+            if (!SystemUsers.localAuth(env)) {
+                System.setProperty("RSE_LIB_HMC_IDAM_CLIENT_ID", client.username());
+                System.setProperty("RSE_LIB_HMC_IDAM_CLIENT_SECRET", client.password());
+            }
+        }
+    }
+
     static void setConfigProperties(List<String> manifests) {
         if (!"localAuth".equals(System.getenv("RSE_LIB_AUTH-MODE"))) {
             System.setProperty("IDAM_API_URL", "https://idam-api.aat.platform.hmcts.net");
@@ -156,6 +188,7 @@ public class LibRunner {
                     + "|(localhost:8080/hearing-recordings/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
                     + "-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/segments/[0-9]+))");
         }
+        setSystemUserProperties(System.getenv());
         var dbHost = "${RSE_LIB_DB_HOST:localhost}";
         var dbPort = "${RSE_LIB_DB_PORT:6432}";
 
@@ -218,7 +251,7 @@ public class LibRunner {
         if (Features.enabled("servicebus")) {
             // The emulator's development connection string, for services and tests to read as configuration.
             System.setProperty("RSE_LIB_SERVICEBUS_CONNECTION_STRING",
-                "Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;"
+                "Endpoint=sb://" + serviceBusHost(System.getenv()) + ";SharedAccessKeyName=RootManageSharedAccessKey;"
                     + "SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;");
         }
 
@@ -239,6 +272,18 @@ public class LibRunner {
             return es.trim().equalsIgnoreCase("stub");
         }
         return "process".equalsIgnoreCase(dependencyMode());
+    }
+
+    /**
+     * Mirrors CftlibConfig.serviceBusHost, for the same reason as {@link #esStubMode()}.
+     */
+    static String serviceBusHost(Map<String, String> env) {
+        var host = env.get("RSE_LIB_SERVICEBUS_HOST");
+        var mode = env.get("RSE_LIB_SERVICEBUS");
+        if (mode == null || !mode.trim().equalsIgnoreCase("external") || host == null || host.isBlank()) {
+            return "localhost";
+        }
+        return host.trim();
     }
 
     /**

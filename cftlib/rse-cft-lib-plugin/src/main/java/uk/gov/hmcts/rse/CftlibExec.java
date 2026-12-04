@@ -27,13 +27,15 @@ public class CftlibExec extends JavaExec {
     private static final List<String> OWN_PROFILES = List.of("xui", "xui-mo");
 
     public AuthMode authMode = AuthMode.AAT;
+    // Set by the plugin for a task that only works with one mode, which RSE_LIB_AUTH_MODE then cannot change.
+    public boolean authModeFixed;
     public DependencyMode dependencyMode = DependencyMode.Docker;
     // Optional parts of the stack this task runs, as Feature names. RSE_LIB_FEATURES adds more for one run.
     public List<String> features = new ArrayList<>();
     private List<String> testPatterns = List.of();
 
     public CftlibExec() {
-        setJavaToolChain();
+        useJava21(this);
     }
 
     @Option(option = "tests", description = "Run matching cftlibTest classes; supports simple names, full names and *.")
@@ -48,20 +50,41 @@ public class CftlibExec extends JavaExec {
         features.addAll(Arrays.asList(names));
     }
 
+    /**
+     * The auth mode, which RSE_LIB_AUTH_MODE (local or aat) overrides, so a deployment can choose without the build
+     * script changing.
+     */
+    @Internal
+    public AuthMode getResolvedAuthMode() {
+        if (authModeFixed) {
+            return authMode;
+        }
+        var chosen = getEnvironment().get("RSE_LIB_AUTH_MODE");
+        if (chosen == null || String.valueOf(chosen).isBlank()) {
+            return authMode;
+        }
+        return switch (String.valueOf(chosen).trim().toLowerCase()) {
+            case "local" -> AuthMode.Local;
+            case "aat" -> AuthMode.AAT;
+            default -> throw new InvalidUserDataException("RSE_LIB_AUTH_MODE=" + chosen
+                + " is not valid. Expected one of [local, aat].");
+        };
+    }
+
     @Internal
     public Set<Feature> getResolvedFeatures() {
-        return Feature.resolve(features, getEnvironment());
+        return Feature.resolve(features, getEnvironment(), getResolvedAuthMode() == AuthMode.Local);
     }
 
     void checkFeaturesSupportAuthMode() {
-        if (authMode == AuthMode.Local) {
+        if (getResolvedAuthMode() == AuthMode.Local) {
             return;
         }
         var localOnly = getResolvedFeatures().stream().filter(Feature::requiresLocalAuth).map(Enum::name).toList();
         if (!localOnly.isEmpty()) {
             throw new InvalidUserDataException("The " + String.join(" and ", localOnly)
                 + (localOnly.size() == 1 ? " feature needs" : " features need") + " authMode = AuthMode.Local on "
-                + getName() + ", since it creates its users in the IDAM simulator.");
+                + getName() + ", since it serves the reference data that ExUI reads from AAT otherwise.");
         }
     }
 
@@ -90,7 +113,7 @@ public class CftlibExec extends JavaExec {
         setStandardEnvVars();
         resolveDependencies();
         persistIdamUsers();
-        if (authMode == AuthMode.Local) {
+        if (getResolvedAuthMode() == AuthMode.Local) {
             environment("RSE_LIB_AUTH-MODE", "localAuth");
 
             // S2S simulator
@@ -112,12 +135,13 @@ public class CftlibExec extends JavaExec {
             fetchAndSetAATSecrets();
             environment("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI",
                 "https://idam-web-public.aat.platform.hmcts.net/o");
+            setAatIssuers();
         }
     }
 
     @SneakyThrows
     void persistIdamUsers() {
-        if (authMode != AuthMode.Local || !"bootWithCCD".equals(getName())) {
+        if (getResolvedAuthMode() != AuthMode.Local || !"bootWithCCD".equals(getName())) {
             return;
         }
         var store = CftLibPlugin.cftlibBuildDir(getProject()).dir("idam-simulator");
@@ -148,7 +172,43 @@ public class CftlibExec extends JavaExec {
             offUnlessChosen("RSE_LIB_XUI");
             offUnlessChosen("RSE_LIB_XUI_MO");
         }
+        checkServiceBusChoice();
         setComposeProfiles();
+    }
+
+    void checkServiceBusChoice() {
+        if (!unset("RSE_LIB_SERVICEBUS")) {
+            var value = String.valueOf(getEnvironment().get("RSE_LIB_SERVICEBUS")).trim();
+            if (!List.of("docker", "external").contains(value.toLowerCase())) {
+                throw new InvalidUserDataException("RSE_LIB_SERVICEBUS=" + value
+                    + " is not valid. Expected one of [docker, external].");
+            }
+        }
+    }
+
+    // The issuers on AAT IDAM's tokens, as AAT deploys ccd-data-store-api, hmc-cft-hearing-service and
+    // wa-task-management-api to accept them. Cftlib's services otherwise reject AAT tokens, as their defaults
+    // are the simulator's or a local IDAM's. Anything already in the environment, such as from AAT's vault, wins.
+    static final String AAT_FORGEROCK_ISSUER = "https://forgerock-am.service.core-compute-idam-aat2.internal:8443"
+        + "/openam/oauth2/realms/root/realms/hmcts";
+    static final String AAT_WEB_PUBLIC_ISSUER = "https://idam-web-public.aat.platform.hmcts.net/o";
+    static final String AAT_ACCESS_ISSUER = "https://hmcts-access.aat.platform.hmcts.net/o";
+
+    void setAatIssuers() {
+        var features = getResolvedFeatures();
+        if (features.contains(Feature.hmc)) {
+            defaultTo("OIDC_ISSUER", AAT_FORGEROCK_ISSUER);
+            var forgerock = unset("OIDC_ISSUER_FORGEROCK") ? AAT_FORGEROCK_ISSUER
+                : String.valueOf(getEnvironment().get("OIDC_ISSUER_FORGEROCK"));
+            defaultTo("RSE_LIB_OIDC_ISSUER_FORGEROCK", forgerock);
+            defaultTo("OIDC_ISSUER_WEB_PUBLIC", AAT_WEB_PUBLIC_ISSUER);
+            defaultTo("OIDC_ISSUER_HMCTS_ACCESS", AAT_ACCESS_ISSUER);
+        }
+        if (features.contains(Feature.wa)) {
+            defaultTo("IDAM_SECURITY_ALLOWED_ISSUER_0", AAT_FORGEROCK_ISSUER);
+            defaultTo("IDAM_SECURITY_ALLOWED_ISSUER_1", AAT_ACCESS_ISSUER);
+            defaultTo("IDAM_SECURITY_ALLOWED_ISSUER_2", AAT_WEB_PUBLIC_ISSUER);
+        }
     }
 
     private boolean processMode() {
@@ -184,6 +244,7 @@ public class CftlibExec extends JavaExec {
         }
         var resolved = getResolvedFeatures();
         resolved.forEach(feature -> feature.composeProfiles.stream()
+            .filter(profile -> !externalServiceBus(profile))
             .filter(profile -> !profiles.contains(profile))
             .forEach(profiles::add));
         // Read by the runtime, which prepares the features' dependencies such as their databases.
@@ -202,6 +263,12 @@ public class CftlibExec extends JavaExec {
         environment("COMPOSE_PROFILES", String.join(",", profiles));
     }
 
+    // The emulator is the one something else starts, so compose is not to start another.
+    private boolean externalServiceBus(String profile) {
+        return "servicebus".equals(profile)
+            && "external".equalsIgnoreCase(String.valueOf(getEnvironment().get("RSE_LIB_SERVICEBUS")).trim());
+    }
+
     private static boolean ownProfile(String name) {
         return OWN_PROFILES.contains(name)
             || Arrays.stream(Feature.values()).anyMatch(feature -> feature.composeProfiles.contains(name));
@@ -211,13 +278,13 @@ public class CftlibExec extends JavaExec {
         return !"off".equalsIgnoreCase(String.valueOf(getEnvironment().get(var)));
     }
 
-    // All services share a Java 21 JVM.
-    private void setJavaToolChain() {
-        var launcher = getProject().getExtensions().getByType(JavaToolchainService.class)
+    // All services share a Java 21 JVM, and the classes they run are built for it.
+    static void useJava21(JavaExec task) {
+        var launcher = task.getProject().getExtensions().getByType(JavaToolchainService.class)
             .launcherFor(x -> {
                 x.getLanguageVersion().set(JavaLanguageVersion.of("21"));
             });
-        this.getJavaLauncher().set(launcher);
+        task.getJavaLauncher().set(launcher);
     }
 
     @SneakyThrows

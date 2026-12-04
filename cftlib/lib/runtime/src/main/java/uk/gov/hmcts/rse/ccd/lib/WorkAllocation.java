@@ -39,7 +39,6 @@ import org.awaitility.Awaitility;
  * RSE_LIB_WA_CASE_EVENT_SOURCES as database:schema pairs.
  */
 public class WorkAllocation {
-    static final String SYSTEM_USERNAME = "wa-system-user@cftlib.local";
     // The ports Service.waCaseEventHandler and Service.waTaskMonitor pin.
     static final String CASE_EVENT_HANDLER_URL = "http://localhost:8088";
     static final String TASK_MONITOR_URL = "http://localhost:8077";
@@ -114,6 +113,18 @@ public class WorkAllocation {
     }
 
     /**
+     * What to tell a build that lists system user roles with AAT auth, where cftlib creates no user to give them to.
+     */
+    static String aatRolesWarning(Map<String, String> env) {
+        var roles = env.get("RSE_LIB_WA_SYSTEM_USER_ROLES");
+        if (roles == null || roles.isBlank()) {
+            return null;
+        }
+        return "**** Cftlib WARN: RSE_LIB_WA_SYSTEM_USER_ROLES is set, but with AAT auth cftlib cannot give roles to "
+            + "WA's system user. The AAT account must already have them.";
+    }
+
+    /**
      * Once cftlib has booted, deploy WA's task process, create its system user and start delivering case events.
      */
     static void startWhenBooted(CFTLibApiImpl api) {
@@ -146,7 +157,15 @@ public class WorkAllocation {
 
     @SneakyThrows
     private void prepare() {
-        api.createIdamUser(SYSTEM_USERNAME, systemUserRoles(System.getenv()));
+        // With AAT's IDAM the account exists already, with the roles AAT gave it.
+        if (CftlibConfig.localAuth()) {
+            api.createIdamUser(SystemUsers.wa(System.getenv()).username(), systemUserRoles(System.getenv()));
+        } else {
+            var warning = aatRolesWarning(System.getenv());
+            if (warning != null) {
+                System.out.println(warning);
+            }
+        }
         try (var bpmn = getClass().getResourceAsStream("/wa/wa-task-initiation-ia-asylum.bpmn")) {
             // WA deploys its task process without a tenant, so every service's DMNs can start it. Under its own
             // name, so that Camunda recognises it on the next boot and keeps the version it has.

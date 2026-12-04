@@ -1,5 +1,6 @@
 package uk.gov.hmcts.rse;
 
+import org.gradle.api.InvalidUserDataException;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.testfixtures.ProjectBuilder;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class CftLibPluginTest {
 
@@ -95,6 +97,168 @@ public class CftLibPluginTest {
         assertThat(task.getEnvironment()).doesNotContainKey("RSE_LIB_XUI");
     }
 
+    @Test
+    public void startsTheServiceBusEmulatorWithTheServicebusFeature() {
+        CftlibExec task = task("bootWithCCD");
+        task.features("hmc");
+
+        task.resolveDependencies();
+
+        assertThat(task.getEnvironment().get("COMPOSE_PROFILES").toString().split(",")).contains("servicebus");
+    }
+
+    @Test
+    public void leavesTheServiceBusEmulatorToTheBuildWhenItIsExternal() {
+        CftlibExec task = task("bootWithCCD");
+        task.dependencyMode = DependencyMode.Process;
+        task.features("hmc");
+        task.environment("RSE_LIB_SERVICEBUS", "external");
+        task.environment("COMPOSE_PROFILES", "servicebus,mine");
+
+        task.resolveDependencies();
+
+        assertThat(task.getEnvironment()).containsEntry("COMPOSE_PROFILES", "xui,xui-mo,mine");
+        assertThat(task.getEnvironment()).containsEntry("RSE_LIB_FEATURES",
+            "hmc,servicebus,localServices");
+    }
+
+    @Test
+    public void rejectsAServiceBusChoiceItDoesNotKnow() {
+        CftlibExec task = task("bootWithCCD");
+        task.environment("RSE_LIB_SERVICEBUS", "embedded");
+
+        assertThatThrownBy(task::resolveDependencies)
+            .isInstanceOf(InvalidUserDataException.class)
+            .hasMessageContaining("RSE_LIB_SERVICEBUS=embedded");
+    }
+
+    @Test
+    public void writesTheServiceBusConfigWithTheFeaturesOfTheTaskThatNeedsIt() {
+        Project project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        project.getPlugins().apply(CftLibPlugin.class);
+        var task = (ServiceBusConfigExec) project.getTasks().getByName("writeServiceBusConfig");
+
+        task.features("hmc");
+
+        assertThat(task.getResolvedFeatures()).contains(Feature.servicebus, Feature.hmc);
+        assertThat(task.getMainClass().get()).isEqualTo("uk.gov.hmcts.rse.ccd.lib.ServiceBusConfigMain");
+    }
+
+    @Test
+    public void theEnvironmentChoosesTheAuthModeOverTheBuild() {
+        CftlibExec task = task("bootWithCCD");
+        task.authMode = AuthMode.Local;
+
+        assertThat(task.getResolvedAuthMode()).isEqualTo(AuthMode.Local);
+        task.environment("RSE_LIB_AUTH_MODE", " AAT ");
+        assertThat(task.getResolvedAuthMode()).isEqualTo(AuthMode.AAT);
+        task.environment("RSE_LIB_AUTH_MODE", "local");
+        task.authMode = AuthMode.AAT;
+        assertThat(task.getResolvedAuthMode()).isEqualTo(AuthMode.Local);
+        task.environment("RSE_LIB_AUTH_MODE", "");
+        assertThat(task.getResolvedAuthMode()).isEqualTo(AuthMode.AAT);
+    }
+
+    @Test
+    public void rejectsAnAuthModeItDoesNotKnow() {
+        CftlibExec task = task("bootWithCCD");
+        task.environment("RSE_LIB_AUTH_MODE", "simulator");
+
+        assertThatThrownBy(task::getResolvedAuthMode)
+            .isInstanceOf(InvalidUserDataException.class)
+            .hasMessageContaining("RSE_LIB_AUTH_MODE=simulator");
+    }
+
+    @Test
+    public void anAuthModeFromTheEnvironmentDecidesWhichFeaturesNeedLocalAuth() {
+        CftlibExec task = task("bootWithCCD");
+        task.authMode = AuthMode.Local;
+        task.features("refData");
+        task.environment("RSE_LIB_AUTH_MODE", "aat");
+
+        assertThatThrownBy(task::checkFeaturesSupportAuthMode).isInstanceOf(InvalidUserDataException.class);
+    }
+
+    @Test
+    public void givesAatTokensTheIssuersAatDeploymentsAccept() {
+        CftlibExec task = task("bootWithCCD");
+        task.features("wa", "hmc");
+        task.environment("OIDC_ISSUER", "https://mine");
+
+        task.setAatIssuers();
+
+        assertThat(task.getEnvironment())
+            .containsEntry("OIDC_ISSUER", "https://mine")
+            .containsEntry("RSE_LIB_OIDC_ISSUER_FORGEROCK", CftlibExec.AAT_FORGEROCK_ISSUER)
+            .containsEntry("OIDC_ISSUER_WEB_PUBLIC", "https://idam-web-public.aat.platform.hmcts.net/o")
+            .containsEntry("OIDC_ISSUER_HMCTS_ACCESS", "https://hmcts-access.aat.platform.hmcts.net/o")
+            .containsEntry("IDAM_SECURITY_ALLOWED_ISSUER_0", CftlibExec.AAT_FORGEROCK_ISSUER)
+            .containsEntry("IDAM_SECURITY_ALLOWED_ISSUER_1", "https://hmcts-access.aat.platform.hmcts.net/o")
+            .containsEntry("IDAM_SECURITY_ALLOWED_ISSUER_2", "https://idam-web-public.aat.platform.hmcts.net/o");
+        assertThat(CftlibExec.AAT_FORGEROCK_ISSUER).contains("idam-aat2.internal:8443/openam/oauth2/realms/root");
+    }
+
+    @Test
+    public void anOidcIssuerForgerockInTheEnvironmentWinsOverAatsDefault() {
+        CftlibExec task = task("bootWithCCD");
+        task.features("hmc");
+        task.environment("OIDC_ISSUER_FORGEROCK", "https://forgerock.example/o");
+
+        task.setAatIssuers();
+
+        assertThat(task.getEnvironment()).containsEntry("RSE_LIB_OIDC_ISSUER_FORGEROCK",
+            "https://forgerock.example/o");
+        CftlibExec other = task("cftlibTest");
+        other.features("hmc");
+        other.setAatIssuers();
+        assertThat(other.getEnvironment()).containsEntry("RSE_LIB_OIDC_ISSUER_FORGEROCK",
+            CftlibExec.AAT_FORGEROCK_ISSUER);
+    }
+
+    @Test
+    public void setsNoAatIssuersWithoutTheFeaturesThatNeedThem() {
+        CftlibExec task = task("bootWithCCD");
+
+        task.setAatIssuers();
+
+        assertThat(task.getEnvironment()).doesNotContainKeys("OIDC_ISSUER", "IDAM_SECURITY_ALLOWED_ISSUER_0");
+    }
+
+    @Test
+    public void writesTheServiceBusConfigOnlyAfterTheTestSourcesAreCompiled() {
+        Project project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        project.getPlugins().apply(CftLibPlugin.class);
+        var task = project.getTasks().getByName("writeServiceBusConfig");
+
+        assertThat(task.getTaskDependencies().getDependencies(task).stream().map(Task::getName))
+            .contains("cftlibClasses", "cftlibTestClasses", "manifestTest", "createManifestApplication");
+    }
+
+    @Test
+    public void dumpingDefinitionsStaysOfflineWhateverRseLibAuthModeSays() {
+        Project project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        project.getPlugins().apply(CftLibPlugin.class);
+        var dump = (CftlibExec) project.getTasks().getByName("dumpCCDDefinitions");
+        dump.environment("RSE_LIB_AUTH_MODE", "aat");
+        var boot = (CftlibExec) project.getTasks().getByName("bootWithCCD");
+        boot.environment("RSE_LIB_AUTH_MODE", "aat");
+
+        assertThat(dump.getResolvedAuthMode()).isEqualTo(AuthMode.Local);
+        assertThat(boot.getResolvedAuthMode()).isEqualTo(AuthMode.AAT);
+    }
+
+    @Test
+    public void writesTheServiceBusConfigOnJava21() {
+        Project project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        var task = project.getTasks().create("writeConfig", ServiceBusConfigExec.class);
+
+        assertThat(task.getJavaLauncher().get().getMetadata().getLanguageVersion().asInt()).isEqualTo(21);
+    }
+
     private CftlibExec task(String name) {
         Project project = ProjectBuilder.builder().build();
         project.getPlugins().apply("java");
@@ -102,7 +266,12 @@ public class CftLibPluginTest {
         // A task inherits this process's environment, which must not decide these tests.
         task.getEnvironment().keySet().removeAll(
             List.of("RSE_LIB_XUI", "RSE_LIB_XUI_MO", "RSE_LIB_DEPENDENCY_MODE", "COMPOSE_PROFILES",
-                "SIMULATOR_STORAGE_TYPE", "SIMULATOR_STORAGE_PERSISTENT_FILE", "RSE_LIB_CLEAN_BOOT", "CI"));
+                "SIMULATOR_STORAGE_TYPE", "SIMULATOR_STORAGE_PERSISTENT_FILE", "RSE_LIB_CLEAN_BOOT", "CI",
+                "RSE_LIB_SERVICEBUS", "RSE_LIB_FEATURES", "RSE_LIB_AUTH_MODE", "OIDC_ISSUER",
+                "RSE_LIB_OIDC_ISSUER_FORGEROCK",
+                "OIDC_ISSUER_WEB_PUBLIC", "OIDC_ISSUER_HMCTS_ACCESS", "OIDC_ISSUER_FORGEROCK",
+                "IDAM_SECURITY_ALLOWED_ISSUER_0",
+                "IDAM_SECURITY_ALLOWED_ISSUER_1", "IDAM_SECURITY_ALLOWED_ISSUER_2"));
         return task;
     }
 

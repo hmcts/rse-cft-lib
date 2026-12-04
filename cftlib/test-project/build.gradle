@@ -67,7 +67,8 @@ cftlibTest {
     // RefDataTests: the reference data ExUI reads, from CFTLibConfig and src/cftlib/refdata. hmc brings it too, but
     // needs docker.
     features 'refData'
-    if (System.getenv('RSE_LIB_DEPENDENCY_MODE') != 'process') {
+    def externalServiceBus = (System.getenv('RSE_LIB_SERVICEBUS') ?: '').trim().equalsIgnoreCase('external')
+    if (System.getenv('RSE_LIB_DEPENDENCY_MODE') != 'process' || externalServiceBus) {
         // ServiceBusTests and HmcTests: hearings, which bring the Service Bus emulator, a container.
         features 'hmc'
     }
@@ -82,6 +83,12 @@ cftlibTest {
 
     // Used by LibConsumerApplicationTests to verify env vars are propagated into the xui-manage-cases container.
     environment 'RSE_LIB_XUI_ENV_DECENTRALISED_EVENT_BASE_URLS', '{"E2E":"https://example.com"}'
+}
+
+// The Config.json for a Service Bus emulator that cftlib does not start, as with RSE_LIB_SERVICEBUS=external.
+writeServiceBusConfig {
+    features 'hmc'
+    environment 'RSE_LIB_SERVICEBUS_CONFIG', file('src/cftlib/servicebus.json').path
 }
 
 test {
