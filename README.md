@@ -678,7 +678,8 @@ With AAT auth cftlib also tells the services which token issuers to accept, as A
 `OIDC_ISSUER_WEB_PUBLIC` (`https://idam-web-public.aat.platform.hmcts.net/o`) and `OIDC_ISSUER_HMCTS_ACCESS`
 (`https://hmcts-access.aat.platform.hmcts.net/o`); for `wa`, `IDAM_SECURITY_ALLOWED_ISSUER_0` and `_1` (the realm and
 hmcts-access). A value already in the environment, such as AAT's, wins. With AAT auth ExUI also calls the local
-hearing service when `hmc` is on, unless the build sets `XUI_SERVICES_HMC_HEARINGS_COMPONENT_API`. The id lookup for the
+hearing service when `hmc` is on, and the local task API when `wa` is on, unless the build sets
+`XUI_SERVICES_HMC_HEARINGS_COMPONENT_API` or `SERVICES_WORK_ALLOCATION_TASK_API`. The id lookup for the
 HMC user retries for five minutes while IDAM is unavailable, and fails at once when IDAM refuses the user or client.
 If `RSE_LIB_WA_SYSTEM_USER_ROLES` is set with AAT auth, cftlib warns that it cannot apply it.
 
