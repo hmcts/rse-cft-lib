@@ -190,7 +190,7 @@ public class CftLibPluginTest {
 
         assertThat(task.getEnvironment())
             .containsEntry("OIDC_ISSUER", "https://mine")
-            .containsEntry("OIDC_ISSUER_FORGEROCK", CftlibExec.AAT_FORGEROCK_ISSUER)
+            .containsEntry("RSE_LIB_OIDC_ISSUER_FORGEROCK", CftlibExec.AAT_FORGEROCK_ISSUER)
             .containsEntry("OIDC_ISSUER_WEB_PUBLIC", "https://idam-web-public.aat.platform.hmcts.net/o")
             .containsEntry("OIDC_ISSUER_HMCTS_ACCESS", "https://hmcts-access.aat.platform.hmcts.net/o")
             .containsEntry("IDAM_SECURITY_ALLOWED_ISSUER_0", CftlibExec.AAT_FORGEROCK_ISSUER)
@@ -226,7 +226,8 @@ public class CftLibPluginTest {
         task.getEnvironment().keySet().removeAll(
             List.of("RSE_LIB_XUI", "RSE_LIB_XUI_MO", "RSE_LIB_DEPENDENCY_MODE", "COMPOSE_PROFILES",
                 "SIMULATOR_STORAGE_TYPE", "SIMULATOR_STORAGE_PERSISTENT_FILE", "RSE_LIB_CLEAN_BOOT", "CI",
-                "RSE_LIB_SERVICEBUS", "RSE_LIB_FEATURES", "RSE_LIB_AUTH_MODE", "OIDC_ISSUER", "OIDC_ISSUER_FORGEROCK",
+                "RSE_LIB_SERVICEBUS", "RSE_LIB_FEATURES", "RSE_LIB_AUTH_MODE", "OIDC_ISSUER",
+                "RSE_LIB_OIDC_ISSUER_FORGEROCK",
                 "OIDC_ISSUER_WEB_PUBLIC", "OIDC_ISSUER_HMCTS_ACCESS", "IDAM_SECURITY_ALLOWED_ISSUER_0",
                 "IDAM_SECURITY_ALLOWED_ISSUER_1"));
         return task;

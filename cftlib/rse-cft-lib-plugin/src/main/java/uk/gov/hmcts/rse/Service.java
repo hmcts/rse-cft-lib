@@ -134,8 +134,9 @@ public enum Service {
         "--HMC_SERVICE_BUS_QUEUE=" + Hmc.FROM_HMI_QUEUE,
         "--IDAM_OIDC_URL=${IDAM_API_URL}",
         "--idam.oidc.url=${IDAM_API_URL}",
-        // HMI's tokens come from ForgeRock in an environment.
-        "--OIDC_ISSUER_FORGEROCK=${OIDC_ISSUER_FORGEROCK:${IDAM_API_URL}/o}",
+        // HMI's tokens come from ForgeRock in an environment. This argument shadows any OIDC_ISSUER_FORGEROCK in the
+        // environment, so it reads cftlib's own variable, which is set under AAT auth.
+        "--OIDC_ISSUER_FORGEROCK=${RSE_LIB_OIDC_ISSUER_FORGEROCK:${IDAM_API_URL}/o}",
         "--HMC_SYSTEM_USER_ID=" + Hmc.SYSTEM_USERNAME,
         "--HMC_SYSTEM_USER_PASSWORD=" + Hmc.SYSTEM_PASSWORD
     ),

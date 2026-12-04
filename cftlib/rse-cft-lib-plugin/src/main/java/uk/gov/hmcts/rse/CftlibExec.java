@@ -193,7 +193,7 @@ public class CftlibExec extends JavaExec {
         var features = getResolvedFeatures();
         if (features.contains(Feature.hmc)) {
             defaultTo("OIDC_ISSUER", AAT_FORGEROCK_ISSUER);
-            defaultTo("OIDC_ISSUER_FORGEROCK", AAT_FORGEROCK_ISSUER);
+            defaultTo("RSE_LIB_OIDC_ISSUER_FORGEROCK", AAT_FORGEROCK_ISSUER);
             defaultTo("OIDC_ISSUER_WEB_PUBLIC", AAT_WEB_PUBLIC_ISSUER);
             defaultTo("OIDC_ISSUER_HMCTS_ACCESS", AAT_ACCESS_ISSUER);
         }

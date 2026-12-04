@@ -674,7 +674,7 @@ users: each feature signs in as an AAT account you name, and the boot fails at o
 | `RSE_LIB_WA_IDAM_CLIENT_ID`, `RSE_LIB_WA_IDAM_CLIENT_SECRET` | `wa` | The AAT IDAM client case-event-handler, task-monitor and task-management sign WA's system user in with (`WA_IDAM_CLIENT_ID` and `WA_IDAM_CLIENT_SECRET` in those services). Required with AAT auth; local auth uses the services' own defaults |
 
 With AAT auth cftlib also tells the services which token issuers to accept, as AAT deploys them: for `hmc`,
-`OIDC_ISSUER` and `OIDC_ISSUER_FORGEROCK` (`https://forgerock-am.service.core-compute-idam-aat2.internal:8443/openam/oauth2/realms/root/realms/hmcts`),
+`OIDC_ISSUER` and, for the HMI inbound adapter, `RSE_LIB_OIDC_ISSUER_FORGEROCK` (`https://forgerock-am.service.core-compute-idam-aat2.internal:8443/openam/oauth2/realms/root/realms/hmcts`),
 `OIDC_ISSUER_WEB_PUBLIC` (`https://idam-web-public.aat.platform.hmcts.net/o`) and `OIDC_ISSUER_HMCTS_ACCESS`
 (`https://hmcts-access.aat.platform.hmcts.net/o`); for `wa`, `IDAM_SECURITY_ALLOWED_ISSUER_0` and `_1` (the realm and
 hmcts-access). A value already in the environment, such as AAT's, wins. With AAT auth ExUI also calls the local
