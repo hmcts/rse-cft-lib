@@ -1,11 +1,13 @@
 package uk.gov.hmcts.rse.ccd.lib;
 
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.exceptions.JWTDecodeException;
+import com.auth0.jwt.exceptions.JWTVerificationException;
 import lombok.SneakyThrows;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -37,21 +39,47 @@ class S2SLib {
     @Around("execution(* uk.gov.hmcts.reform.authorisation.ServiceAuthorisationApi.getServiceName(..))"
         + " && args(authHeader)")
     public Object getServiceName(ProceedingJoinPoint p, String authHeader) {
-        if (null != authHeader) {
-            try {
-                var subject = JWT.decode(authHeader.replace("Bearer ", "")).getSubject();
-
-                // Allow XUI to talk direct to CCD by making xui appear to be the ccd gateway to ccd data store.
-                if (this.service.equals("ccd_data") && subject.equals("xui_webapp")) {
-                    return "ccd_gw";
-                }
-                return subject;
-            } catch (JWTDecodeException j) {
-                // Let invalid JWTs proceed to be handled as normal, ie. unauthorised.
-            }
+        var subject = trustedSubject(authHeader, "localAuth".equals(System.getenv("RSE_LIB_AUTH-MODE")));
+        if (subject == null) {
+            // Invalid tokens, and under AAT auth every token cftlib did not sign, go to the service auth provider.
+            subject = (String) p.proceed();
         }
-        return p.proceed();
+        // Allow XUI to talk direct to CCD by making xui appear to be the ccd gateway to ccd data store.
+        if (this.service.equals("ccd_data") && "xui_webapp".equals(subject)) {
+            return "ccd_gw";
+        }
+        return subject;
     }
+
+    /**
+     * The service a token names, without asking the service auth provider. Under local auth that is any token's
+     * subject. Under AAT auth it is only that of a token cftlib signed and that has not expired, such as Camunda's from
+     * the runtime's lease; AAT's own tokens, which AAT's provider must check for expiry and signature, give null.
+     */
+    static String trustedSubject(String authHeader, boolean localAuth) {
+        if (authHeader == null) {
+            return null;
+        }
+        var token = authHeader.replace("Bearer ", "");
+        try {
+            if (localAuth) {
+                return JWT.decode(token).getSubject();
+            }
+            for (var key : CFTLIB_KEYS) {
+                try {
+                    return JWT.require(Algorithm.HMAC256(key)).build().verify(token).getSubject();
+                } catch (JWTVerificationException notThisKey) {
+                    // Try the next key.
+                }
+            }
+        } catch (JWTDecodeException invalid) {
+            // Let invalid JWTs proceed to be handled as normal, ie. unauthorised.
+        }
+        return null;
+    }
+
+    // The keys cftlib signs service tokens with: the runtime's lease, and generateDummyS2SToken and stubbed outbound.
+    private static final List<String> CFTLIB_KEYS = List.of("a secret", "secret");
 
     @SneakyThrows
     @Around("execution(* uk.gov.hmcts.reform.authorisation.ServiceAuthorisationApi.serviceToken(..)) && args(signIn)")

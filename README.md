@@ -372,6 +372,10 @@ bootWithCCD {
 
 Secrets for AAT dependencies are automatically pulled and configured (from a cftlib Azure keyvault into build/cftlib/.aat-env).
 
+The services check inbound service tokens with AAT's S2S, so an expired or forged token is refused as it is in AAT.
+Tokens cftlib signs itself, such as Camunda's, are accepted without that check while they are in date. With local auth
+cftlib accepts any well-formed token, whatever its expiry or signature.
+
 ##### Overriding default S2S & IDAM ports
 
 The default S2S port can be overridden by setting the `RSE_LIB_S2S_PORT` environment variable.
