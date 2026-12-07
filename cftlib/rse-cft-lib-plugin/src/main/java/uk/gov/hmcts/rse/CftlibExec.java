@@ -126,6 +126,7 @@ public class CftlibExec extends JavaExec {
 
             environment("CASE_DOCUMENT_AM_URL", "http://localhost:4455");
 
+            environment("RSE_LIB_IDAM_OIDC_URL", "${IDAM_API_URL}");
             environment("OIDC_ISSUER", "${IDAM_API_URL}");
             environment("IDAM_SECURITY_ALLOWED_ISSUER_0", "${IDAM_API_URL}/o");
             environment("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI",
@@ -133,10 +134,19 @@ public class CftlibExec extends JavaExec {
         } else {
             // AAT
             fetchAndSetAATSecrets();
-            environment("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI",
-                "https://idam-web-public.aat.platform.hmcts.net/o");
-            setAatIssuers();
+            setAatOidc();
         }
+    }
+
+    void setAatOidc() {
+        setAatIssuers();
+        environment("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI",
+            getEnvironment().get("RSE_LIB_IDAM_OIDC_URL") + "/o");
+    }
+
+    // The services add /o themselves, so a value given with /o, or a trailing slash, would double it.
+    static String oidcBase(String url) {
+        return url.trim().replaceAll("(/+o)?/*$", "");
     }
 
     @SneakyThrows
@@ -191,10 +201,15 @@ public class CftlibExec extends JavaExec {
     // are the simulator's or a local IDAM's. Anything already in the environment, such as from AAT's vault, wins.
     static final String AAT_FORGEROCK_ISSUER = "https://forgerock-am.service.core-compute-idam-aat2.internal:8443"
         + "/openam/oauth2/realms/root/realms/hmcts";
-    static final String AAT_WEB_PUBLIC_ISSUER = "https://idam-web-public.aat.platform.hmcts.net/o";
+    static final String AAT_IDAM_OIDC_URL = "https://idam-web-public.aat.platform.hmcts.net";
+    static final String AAT_WEB_PUBLIC_ISSUER = AAT_IDAM_OIDC_URL + "/o";
     static final String AAT_ACCESS_ISSUER = "https://hmcts-access.aat.platform.hmcts.net/o";
 
     void setAatIssuers() {
+        // OIDC discovery is served by idam-web-public, as AAT deploys WA and HMC; IDAM_API_URL (from aat-env) is
+        // idam-api, which the services keep for their API calls.
+        defaultTo("RSE_LIB_IDAM_OIDC_URL", AAT_IDAM_OIDC_URL);
+        environment("RSE_LIB_IDAM_OIDC_URL", oidcBase(String.valueOf(getEnvironment().get("RSE_LIB_IDAM_OIDC_URL"))));
         var features = getResolvedFeatures();
         if (features.contains(Feature.hmc)) {
             defaultTo("OIDC_ISSUER", AAT_FORGEROCK_ISSUER);

@@ -55,7 +55,7 @@ public enum Service {
         "--POSTGRES_PASSWORD=${RSE_LIB_DB_PASSWORD:postgres}",
         "--CCD_URL=http://localhost:4452",
         "--CCD_SEARCH_URL=http://localhost:4452",
-        "--OPEN_ID_IDAM_URL=${IDAM_API_URL}",
+        "--OPEN_ID_IDAM_URL=${RSE_LIB_IDAM_OIDC_URL:${IDAM_API_URL}}",
         "--IDAM_URL=${IDAM_API_URL}",
         "--WA_SYSTEM_USERNAME=" + Wa.SYSTEM_USERNAME,
         "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD,
@@ -90,7 +90,7 @@ public enum Service {
         "--CAMUNDA_URL=" + Wa.CAMUNDA_URL,
         "--CCD_URL=http://localhost:4452",
         "--CCD_SEARCH_URL=http://localhost:4452",
-        "--OPEN_ID_IDAM_URL=${IDAM_API_URL}",
+        "--OPEN_ID_IDAM_URL=${RSE_LIB_IDAM_OIDC_URL:${IDAM_API_URL}}",
         "--IDAM_URL=${IDAM_API_URL}",
         "--WA_SYSTEM_USERNAME=" + Wa.SYSTEM_USERNAME,
         "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD,
@@ -114,9 +114,9 @@ public enum Service {
         "--HMC_SERVICE_BUS_QUEUE=" + Hmc.FROM_HMI_QUEUE,
         "--HMC_OUTBOUND_QUEUE_CONNECTION_STRING=" + Hmc.SERVICE_BUS,
         "--HMC_OUTBOUND_SERVICE_BUS_QUEUE=" + Hmc.TO_HMI_QUEUE,
-        "--IDAM_OIDC_URL=${IDAM_API_URL}",
+        "--IDAM_OIDC_URL=${RSE_LIB_IDAM_OIDC_URL:${IDAM_API_URL}}",
         // The IDAM client adds /o itself, so HMC's own default, IDAM_OIDC_URL with /o, would double it.
-        "--idam.oidc.url=${IDAM_API_URL}",
+        "--idam.oidc.url=${RSE_LIB_IDAM_OIDC_URL:${IDAM_API_URL}}",
         "--CCD_DATA_STORE_API_BASE_URL=http://localhost:4452",
         "--CFT_HEARING_SERVICE_S2S_AUTHORISED_SERVICES=" + Hmc.S2S_AUTHORISED_SERVICES,
         "--FH_BASE_URL=" + Hmc.HMI_URL,
@@ -132,8 +132,8 @@ public enum Service {
         "--CFT_HEARING_SERVICE_URL=http://localhost:4561",
         "--HMC_SERVICE_BUS_CONNECTION_STRING=" + Hmc.SERVICE_BUS,
         "--HMC_SERVICE_BUS_QUEUE=" + Hmc.FROM_HMI_QUEUE,
-        "--IDAM_OIDC_URL=${IDAM_API_URL}",
-        "--idam.oidc.url=${IDAM_API_URL}",
+        "--IDAM_OIDC_URL=${RSE_LIB_IDAM_OIDC_URL:${IDAM_API_URL}}",
+        "--idam.oidc.url=${RSE_LIB_IDAM_OIDC_URL:${IDAM_API_URL}}",
         // HMI's tokens come from ForgeRock in an environment. This argument shadows any OIDC_ISSUER_FORGEROCK in the
         // environment, so it reads cftlib's own variable, which is set under AAT auth.
         "--OIDC_ISSUER_FORGEROCK=${RSE_LIB_OIDC_ISSUER_FORGEROCK:${IDAM_API_URL}/o}",
@@ -203,7 +203,7 @@ public enum Service {
         if (this == waTaskManagementApi && feature == Feature.wa) {
             return List.of(
                 "--CAMUNDA_URL=" + Wa.CAMUNDA_URL,
-                "--OPEN_ID_IDAM_URL=${IDAM_API_URL}",
+                "--OPEN_ID_IDAM_URL=${RSE_LIB_IDAM_OIDC_URL:${IDAM_API_URL}}",
                 "--IDAM_URL=${IDAM_API_URL}",
                 "--WA_SYSTEM_USERNAME=" + Wa.SYSTEM_USERNAME,
                 "--WA_SYSTEM_PASSWORD=" + Wa.SYSTEM_PASSWORD,
