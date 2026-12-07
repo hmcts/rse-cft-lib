@@ -134,9 +134,19 @@ public class CftlibExec extends JavaExec {
         } else {
             // AAT
             fetchAndSetAATSecrets();
-            setAatIssuers();
-            environment("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI", "${RSE_LIB_IDAM_OIDC_URL}/o");
+            setAatOidc();
         }
+    }
+
+    void setAatOidc() {
+        setAatIssuers();
+        environment("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI",
+            getEnvironment().get("RSE_LIB_IDAM_OIDC_URL") + "/o");
+    }
+
+    // The services add /o themselves, so a value given with /o, or a trailing slash, would double it.
+    static String oidcBase(String url) {
+        return url.trim().replaceAll("(/+o)?/*$", "");
     }
 
     @SneakyThrows
@@ -199,6 +209,7 @@ public class CftlibExec extends JavaExec {
         // OIDC discovery is served by idam-web-public, as AAT deploys WA and HMC; IDAM_API_URL (from aat-env) is
         // idam-api, which the services keep for their API calls.
         defaultTo("RSE_LIB_IDAM_OIDC_URL", AAT_IDAM_OIDC_URL);
+        environment("RSE_LIB_IDAM_OIDC_URL", oidcBase(String.valueOf(getEnvironment().get("RSE_LIB_IDAM_OIDC_URL"))));
         var features = getResolvedFeatures();
         if (features.contains(Feature.hmc)) {
             defaultTo("OIDC_ISSUER", AAT_FORGEROCK_ISSUER);

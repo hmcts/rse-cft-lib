@@ -221,6 +221,23 @@ public class CftLibPluginTest {
     }
 
     @Test
+    public void basesEveryServicesIssuerUriOnTheOidcUrlUnderAat() {
+        CftlibExec task = task("bootWithCCD");
+        task.setAatOidc();
+        assertThat(task.getEnvironment())
+            .containsEntry("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI", CftlibExec.AAT_WEB_PUBLIC_ISSUER);
+
+        for (String given : List.of("https://idam.example/o", "https://idam.example/o/", "https://idam.example/")) {
+            CftlibExec mine = task("cftlibTest");
+            mine.environment("RSE_LIB_IDAM_OIDC_URL", given);
+            mine.setAatOidc();
+            assertThat(mine.getEnvironment())
+                .containsEntry("RSE_LIB_IDAM_OIDC_URL", "https://idam.example")
+                .containsEntry("SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI", "https://idam.example/o");
+        }
+    }
+
+    @Test
     public void anOidcIssuerForgerockInTheEnvironmentWinsOverAatsDefault() {
         CftlibExec task = task("bootWithCCD");
         task.features("hmc");
@@ -244,6 +261,7 @@ public class CftLibPluginTest {
         task.setAatIssuers();
 
         assertThat(task.getEnvironment()).doesNotContainKeys("OIDC_ISSUER", "IDAM_SECURITY_ALLOWED_ISSUER_0");
+        assertThat(task.getEnvironment()).containsEntry("RSE_LIB_IDAM_OIDC_URL", CftlibExec.AAT_IDAM_OIDC_URL);
     }
 
     @Test
