@@ -7,8 +7,9 @@ import org.junit.jupiter.api.Test;
 class AddressLookupStubTest {
 
     @Test
-    void returnsSeveralAddressesAtThePostcodeAskedFor() throws Exception {
+    void returnsSeveralAddressesAtThePostcodeAskedFor() {
         var response = AddressLookupStub.lookup("td124as");
+        assertThat(response.get("header").get("uri").asText()).endsWith("postcode=TD12 4AS");
 
         var results = response.get("results");
         assertThat(results).hasSize(AddressLookupStub.ADDRESSES);

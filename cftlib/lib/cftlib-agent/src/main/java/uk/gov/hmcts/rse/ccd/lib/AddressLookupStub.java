@@ -2,13 +2,14 @@ package uk.gov.hmcts.rse.ccd.lib;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.Locale;
 import java.util.stream.IntStream;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -20,30 +21,28 @@ import org.springframework.web.bind.annotation.RestController;
  * border, so a fixed postcode would send every journey down the same path.
  */
 @RestController
-@ConditionalOnExpression("'${idam.s2s-auth.microservice:}' == 'ccd_data'")
+@ConditionalOnProperty(name = "idam.s2s-auth.microservice", havingValue = "ccd_data")
 class AddressLookupStub {
 
     static final int ADDRESSES = 3;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectNode TEMPLATE = readTemplate();
 
     @GetMapping(value = "/addresses", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ObjectNode addresses(@RequestParam(name = "postcode", defaultValue = "SW11 1PD") String postcode)
-        throws IOException {
+    public ObjectNode addresses(@RequestParam(name = "postcode", defaultValue = "SW11 1PD") String postcode) {
         return lookup(postcode);
     }
 
-    static ObjectNode lookup(String requested) throws IOException {
+    static ObjectNode lookup(String requested) {
         var postcode = format(requested);
-        ObjectNode response;
-        try (InputStream template = AddressLookupStub.class.getResourceAsStream("/static/addresses")) {
-            response = (ObjectNode) MAPPER.readTree(template);
-        }
+        var response = TEMPLATE.deepCopy();
         var example = (ObjectNode) response.withArray("results").get(0).get("DPA");
         ArrayNode results = MAPPER.createArrayNode();
         IntStream.rangeClosed(1, ADDRESSES).forEach(number -> {
             var dpa = example.deepCopy();
             dpa.put("UPRN", String.valueOf(12101280 + number));
+            dpa.put("UDPRN", String.valueOf(2392689 + number));
             dpa.put("BUILDING_NUMBER", number);
             dpa.put("POSTCODE", postcode);
             dpa.put("ADDRESS", number + ", RSE Way, LONDON, " + postcode);
@@ -51,6 +50,7 @@ class AddressLookupStub {
         });
         response.set("results", results);
         var header = (ObjectNode) response.get("header");
+        header.put("uri", "https://api.ordnancesurvey.co.uk/places/v1/addresses/postcode?postcode=" + postcode);
         header.put("query", "postcode=" + postcode);
         header.put("totalresults", ADDRESSES);
         return response;
@@ -62,5 +62,13 @@ class AddressLookupStub {
         return compact.length() > 3
             ? compact.substring(0, compact.length() - 3) + " " + compact.substring(compact.length() - 3)
             : compact;
+    }
+
+    private static ObjectNode readTemplate() {
+        try (InputStream template = AddressLookupStub.class.getResourceAsStream("/static/addresses")) {
+            return (ObjectNode) MAPPER.readTree(template);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 }

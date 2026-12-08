@@ -74,13 +74,16 @@ class LibConsumerApplicationTests extends CftlibTest {
     @SneakyThrows
     @Test
     void addressLookup() {
-        var request = buildGet("http://localhost:4452/addresses");
+        var request = buildGet("http://localhost:4452/addresses?postcode=td124as");
         var response = HttpClientBuilder.create().build().execute(request);
 
         var entity = EntityUtils.toString(response.getEntity());
         var m = new Gson().fromJson(entity, Map.class);
 
         assertThat(m.containsKey("header"), is(true));
+        var results = (List<Map<String, Map<String, Object>>>) m.get("results");
+        assertThat(results.size(), is(3));
+        assertThat(results.get(1).get("DPA").get("POSTCODE"), is("TD12 4AS"));
     }
 
     @SneakyThrows
