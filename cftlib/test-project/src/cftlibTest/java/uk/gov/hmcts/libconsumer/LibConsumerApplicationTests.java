@@ -74,7 +74,7 @@ class LibConsumerApplicationTests extends CftlibTest {
     @SneakyThrows
     @Test
     void addressLookup() {
-        var request = buildGet("http://localhost:4452/addresses?postcode=td124as");
+        var request = buildGet("http://localhost:4452/addresses/?postcode=td124as");
         var response = HttpClientBuilder.create().build().execute(request);
 
         var entity = EntityUtils.toString(response.getEntity());
