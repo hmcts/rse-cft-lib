@@ -108,7 +108,7 @@ public enum Service {
         "--CFT_HEARING_SERVICE_DB_NAME=" + Hmc.DATABASE,
         "--CFT_HEARING_SERVICE_DB_USERNAME=${RSE_LIB_DB_USERNAME:postgres}",
         "--CFT_HEARING_SERVICE_DB_PASSWORD=${RSE_LIB_DB_PASSWORD:postgres}",
-        "--HMC_SERVICE_BUS_CONNECTION_STRING=" + Hmc.SERVICE_BUS,
+        "--HMC_SERVICE_BUS_CONNECTION_STRING=" + Hmc.TO_CFT_SERVICE_BUS,
         "--HMC_SERVICE_BUS_TOPIC=" + Hmc.TO_CFT_TOPIC,
         "--HMC_QUEUE_CONNECTION_STRING=" + Hmc.SERVICE_BUS,
         "--HMC_SERVICE_BUS_QUEUE=" + Hmc.FROM_HMI_QUEUE,
@@ -157,7 +157,7 @@ public enum Service {
         "--HMC_SERVICE_BUS_OUTBOUND_QUEUE=" + Hmc.TO_HMI_QUEUE,
         "--HMC_SERVICE_BUS_INBOUND_CONNECTION_STRING=" + Hmc.SERVICE_BUS,
         "--HMC_SERVICE_BUS_INBOUND_QUEUE=" + Hmc.FROM_HMI_QUEUE,
-        "--HMC_SERVICE_BUS_CONNECTION_STRING=" + Hmc.SERVICE_BUS,
+        "--HMC_SERVICE_BUS_CONNECTION_STRING=" + Hmc.TO_CFT_SERVICE_BUS,
         "--HMC_SERVICE_BUS_TOPIC=" + Hmc.TO_CFT_TOPIC,
         "--FH_BASE_URL=" + Hmc.HMI_URL,
         "--FH_GET_TOKEN_URL=" + Hmc.TOKEN_PATH,
@@ -229,7 +229,10 @@ public enum Service {
         static final String SERVICE_BUS = "${RSE_LIB_SERVICEBUS_CONNECTION_STRING}";
         static final String TO_HMI_QUEUE = "hmc-to-hmi";
         static final String FROM_HMI_QUEUE = "hmc-from-hmi";
-        static final String TO_CFT_TOPIC = "hmc-to-cft";
+        // The topic HMC tells services about their hearings on. RSE_LIB_HMC_TO_CFT_CONNECTION_STRING moves it to a real
+        // Service Bus, for consumers the emulator cannot serve, such as JMS. The HMI queues stay on the emulator.
+        static final String TO_CFT_SERVICE_BUS = "${RSE_LIB_HMC_TO_CFT_CONNECTION_STRING:" + SERVICE_BUS + "}";
+        static final String TO_CFT_TOPIC = "${RSE_LIB_HMC_TO_CFT_TOPIC:hmc-to-cft}";
         static final String HMI_URL = "http://localhost:${RSE_LIB_S2S_PORT:8489}/hmi";
         static final String TOKEN_PATH = "/oauth2/token";
         static final String SYSTEM_USERNAME = "${RSE_LIB_HMC_SYSTEM_USERNAME:hmc-system-user@cftlib.local}";

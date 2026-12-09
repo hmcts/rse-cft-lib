@@ -221,6 +221,19 @@ public class CftLibPluginTest {
     }
 
     @Test
+    public void publishesHearingUpdatesToAnHmcToCftTopicTheBuildCanMoveOffTheEmulator() {
+        var emulator = "${RSE_LIB_SERVICEBUS_CONNECTION_STRING}";
+        for (Service publisher : List.of(Service.hmcCftHearingService, Service.hmcHmiOutboundAdapter)) {
+            assertThat(publisher.args).contains(
+                "--HMC_SERVICE_BUS_CONNECTION_STRING=${RSE_LIB_HMC_TO_CFT_CONNECTION_STRING:" + emulator + "}",
+                "--HMC_SERVICE_BUS_TOPIC=${RSE_LIB_HMC_TO_CFT_TOPIC:hmc-to-cft}");
+        }
+        assertThat(Service.hmcCftHearingService.args).contains(
+            "--HMC_QUEUE_CONNECTION_STRING=" + emulator, "--HMC_OUTBOUND_QUEUE_CONNECTION_STRING=" + emulator);
+        assertThat(Service.hmcHmiInboundAdapter.args).contains("--HMC_SERVICE_BUS_CONNECTION_STRING=" + emulator);
+    }
+
+    @Test
     public void basesEveryServicesIssuerUriOnTheOidcUrlUnderAat() {
         CftlibExec task = task("bootWithCCD");
         task.setAatOidc();
