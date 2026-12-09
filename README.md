@@ -789,6 +789,7 @@ Service Bus gate, and services and tests connect as they do to cftlib's own emul
 | `RSE_LIB_SERVICEBUS` | `docker` | `docker` starts the emulator with compose, `external` leaves it to you |
 | `RSE_LIB_SERVICEBUS_HOST` | `localhost` | Host of the emulator, for the health check and the connection string. Used only with `external`. AMQP is port 5672, which Azure SDKs other than .NET assume |
 | `SERVICEBUS_HTTP_PORT` | `5300` | The emulator's health port |
+| `RSE_LIB_HMC_TO_CFT_CONNECTION_STRING`, `RSE_LIB_HMC_TO_CFT_TOPIC` | the emulator, `hmc-to-cft` | Where `hmc` publishes hearing updates for services. Set both, to a real Service Bus topic, when your service reads it with a client the emulator does not support, such as JMS. HMC's queues to and from HMI stay on the emulator, which must still run. Create the topic and your service's subscription yourself |
 
 Run two containers, as in cftlib's compose file, with the same password in both:
 
