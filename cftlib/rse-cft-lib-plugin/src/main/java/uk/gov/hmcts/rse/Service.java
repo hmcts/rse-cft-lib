@@ -229,8 +229,6 @@ public enum Service {
         static final String SERVICE_BUS = "${RSE_LIB_SERVICEBUS_CONNECTION_STRING}";
         static final String TO_HMI_QUEUE = "hmc-to-hmi";
         static final String FROM_HMI_QUEUE = "hmc-from-hmi";
-        // The topic HMC tells services about their hearings on. RSE_LIB_HMC_TO_CFT_CONNECTION_STRING moves it to a real
-        // Service Bus, for consumers the emulator cannot serve, such as JMS. The HMI queues stay on the emulator.
         static final String TO_CFT_SERVICE_BUS = "${RSE_LIB_HMC_TO_CFT_CONNECTION_STRING:" + SERVICE_BUS + "}";
         static final String TO_CFT_TOPIC = "${RSE_LIB_HMC_TO_CFT_TOPIC:hmc-to-cft}";
         static final String HMI_URL = "http://localhost:${RSE_LIB_S2S_PORT:8489}/hmi";
