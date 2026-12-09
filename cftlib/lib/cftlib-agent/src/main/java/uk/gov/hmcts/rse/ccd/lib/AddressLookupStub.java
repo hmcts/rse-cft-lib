@@ -29,7 +29,7 @@ class AddressLookupStub {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final ObjectNode TEMPLATE = readTemplate();
 
-    @GetMapping(value = "/addresses", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = {"/addresses", "/addresses/"}, produces = MediaType.APPLICATION_JSON_VALUE)
     public ObjectNode addresses(@RequestParam(name = "postcode", defaultValue = "SW11 1PD") String postcode) {
         return lookup(postcode);
     }
