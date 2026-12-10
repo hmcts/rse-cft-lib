@@ -6,7 +6,14 @@ import java.util.List;
 
 public enum Service {
     amRoleAssignmentService,
-    ccdDataStoreApi("--idam.client.secret=${IDAM_OAUTH2_DATA_STORE_CLIENT_SECRET:}"),
+    ccdDataStoreApi(
+        "--idam.client.secret=${IDAM_OAUTH2_DATA_STORE_CLIENT_SECRET:}",
+        // Data-store calls IDAM's OIDC endpoints, such as /o/userinfo, here. Its own default is a local IDAM's port.
+        "--idam.oidc.url=${RSE_LIB_IDAM_OIDC_URL:${IDAM_API_URL}}",
+        // Data-store only accepts tokens from these issuers: the simulator's, or AAT's under AAT auth. The variable
+        // is data-store's own, so a value from the environment wins.
+        "--idam.security.allowed-issuers=${OIDC_ALLOWED_ISSUERS:${IDAM_API_URL}/o}"
+    ),
     ccdDefinitionStoreApi,
     ccdUserProfileApi,
     aacManageCaseAssignment("--idam.client.secret=${IDAM_OAUTH2_AAC_CLIENT_SECRET:}"),

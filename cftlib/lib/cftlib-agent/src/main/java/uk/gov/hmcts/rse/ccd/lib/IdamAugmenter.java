@@ -28,7 +28,9 @@ import uk.gov.hmcts.reform.idam.client.models.UserInfo;
 @Aspect
 class IdamAugmenter implements BeanPostProcessor, MethodInterceptor {
 
-    @Around("execution(* uk.gov.hmcts.reform.idam.client.IdamApi.retrieveUserInfo(..)) && args(authorisation)")
+    // IdamApi's, and OidcApi's, which idam-java-client 3.1 calls instead when idam.oidc.use_oidc_api is set, as
+    // data-store sets it. A wildcard, as services on older clients have no OidcApi.
+    @Around("execution(* uk.gov.hmcts.reform.idam.client.*Api.retrieveUserInfo(..)) && args(authorisation)")
     public Object retrieveUserInfo(ProceedingJoinPoint p, String authorisation) throws Throwable {
         var j = JWT.decode(authorisation.replace("Bearer ", ""));
         if (j.getSubject().equals("banderous")) {

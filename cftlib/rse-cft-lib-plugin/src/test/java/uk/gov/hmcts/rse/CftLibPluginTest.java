@@ -218,6 +218,25 @@ public class CftLibPluginTest {
         for (Service hmc : List.of(Service.hmcCftHearingService, Service.hmcHmiInboundAdapter)) {
             assertThat(hmc.args).contains("--IDAM_OIDC_URL=" + discovery, "--idam.oidc.url=" + discovery);
         }
+        assertThat(Service.ccdDataStoreApi.args).contains("--idam.oidc.url=" + discovery);
+    }
+
+    @Test
+    public void givesDataStoreTheIssuersOfTheIdamInUse() {
+        // The simulator's, unless the environment names others.
+        assertThat(Service.ccdDataStoreApi.args)
+            .contains("--idam.security.allowed-issuers=${OIDC_ALLOWED_ISSUERS:${IDAM_API_URL}/o}");
+
+        CftlibExec task = task("bootWithCCD");
+        task.setAatIssuers();
+        assertThat(task.getEnvironment()).containsEntry("OIDC_ALLOWED_ISSUERS",
+            "https://idam-web-public.aat.platform.hmcts.net/o,https://hmcts-access.aat.platform.hmcts.net/o,"
+                + CftlibExec.AAT_FORGEROCK_ISSUER);
+
+        CftlibExec mine = task("cftlibTest");
+        mine.environment("OIDC_ALLOWED_ISSUERS", "https://idam.example/o");
+        mine.setAatIssuers();
+        assertThat(mine.getEnvironment()).containsEntry("OIDC_ALLOWED_ISSUERS", "https://idam.example/o");
     }
 
     @Test

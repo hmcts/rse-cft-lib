@@ -210,6 +210,9 @@ public class CftlibExec extends JavaExec {
         // idam-api, which the services keep for their API calls.
         defaultTo("RSE_LIB_IDAM_OIDC_URL", AAT_IDAM_OIDC_URL);
         environment("RSE_LIB_IDAM_OIDC_URL", oidcBase(String.valueOf(getEnvironment().get("RSE_LIB_IDAM_OIDC_URL"))));
+        // Data-store always runs, so it always needs them.
+        defaultTo("OIDC_ALLOWED_ISSUERS", String.join(",", AAT_WEB_PUBLIC_ISSUER, AAT_ACCESS_ISSUER,
+            AAT_FORGEROCK_ISSUER));
         var features = getResolvedFeatures();
         if (features.contains(Feature.hmc)) {
             defaultTo("OIDC_ISSUER", AAT_FORGEROCK_ISSUER);
