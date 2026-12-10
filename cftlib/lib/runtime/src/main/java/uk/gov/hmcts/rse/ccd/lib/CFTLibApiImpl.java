@@ -273,7 +273,7 @@ public class CFTLibApiImpl implements CFTLib {
             var url = CFTLibApiImpl.class.getClassLoader().getResource("cftlib-populate-am.sql");
             var sql = Resources.toString(url, StandardCharsets.UTF_8);
             var p = c.prepareStatement(sql);
-            p.setString(1, json);
+            p.setString(1, SubstantiveRoles.fromServiceConfiguration().mark(json));
             p.execute();
         }
     }

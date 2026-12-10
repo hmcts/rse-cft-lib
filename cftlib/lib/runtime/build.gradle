@@ -36,8 +36,33 @@ task zipCompose(type: Zip) {
     archiveFileName = 'cftlib-compose.zip'
 }
 
+// The roles the role assignment service's configuration marks substantive, one "name/category/type" a line. The
+// service stamps the mark on each assignment it creates; cftlib writes assignments to its database, so adds it.
+def substantiveRoles = tasks.register('substantiveRoles') {
+    def config = rootProject.file('../projects/am-role-assignment-service/src/main/resources/roleconfig')
+    def list = layout.buildDirectory.file('am/substantive-roles.txt')
+    inputs.dir(config).optional()
+    outputs.file(list)
+    doLast {
+        def roles = new TreeSet<String>()
+        if (config.isDirectory()) {
+            config.listFiles().findAll { it.name.endsWith('.json') }.each { file ->
+                new groovy.json.JsonSlurper().parse(file).each { role ->
+                    if (role.substantive == true) {
+                        roles << "${role.name}/${role.category}/${role.type}".toString()
+                    }
+                }
+            }
+        }
+        list.get().asFile.text = roles.join('\n')
+    }
+}
+
 processResources {
     from zipCompose
+    from(substantiveRoles) {
+        into 'am'
+    }
     // WA's task process, which cftlib deploys to Camunda with the wa feature.
     from(rootProject.file('../resources/wa-standalone-task-bpmn/src/main/resources')) {
         include '*.bpmn'

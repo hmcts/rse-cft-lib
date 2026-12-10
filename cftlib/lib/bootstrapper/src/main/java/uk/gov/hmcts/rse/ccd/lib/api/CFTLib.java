@@ -102,6 +102,9 @@ public interface CFTLib {
      * assignments, as organisational role mapping does, so the case roles the user gains while using the stack
      * survive the next boot. Any CASE assignments in such an entry are still added again on every boot, so only an
      * entry that lists organisational roles alone is safe to load repeatedly.
+     *
+     * <p>Each assignment gets the {@code substantive} attribute the role assignment service gives those it creates,
+     * "Y" or "N" by the service's role configuration, unless the entry sets it.
      */
     void configureRoleAssignments(String json);
 
