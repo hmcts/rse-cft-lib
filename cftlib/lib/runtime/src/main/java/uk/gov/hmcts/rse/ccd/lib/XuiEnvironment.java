@@ -419,7 +419,8 @@ final class XuiEnvironment {
         // Placeholders so the XUI health checks pass without these services running.
         resolved.put("XUI_EM_DOCASSEMBLY_API", value(source, "XUI_EM_DOCASSEMBLY_API", runtime));
         resolved.put("XUI_DOCUMENTS_API", value(source, "XUI_DOCUMENTS_API", runtime));
-        resolved.put("XUI_DOCUMENTS_API_V2", value(source, "XUI_DOCUMENTS_API_V2", runtime));
+        // Not XUI_DOCUMENTS_API_V2: that is CDAM, which is in the stack, and a placeholder there fails every upload
+        // made in the browser.
         return resolved;
     }
 

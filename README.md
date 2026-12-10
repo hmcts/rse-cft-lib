@@ -834,7 +834,7 @@ The service supplies the data with `CFTLib` in its `CFTLibConfigurer`:
 | --- | --- |
 | `setCommonDataList(serviceId, category, ListValue...)` | `GET /refdata/commondata/lov/categories/{category}`. A null service id gives the list every service without its own gets |
 | `setCaseFlags(serviceId, CaseFlag...)` | `GET /refdata/commondata/caseflags/service-id={id}` |
-| `addCourtVenues(CourtVenue...)` | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode. `GET /refdata/location/regions` gives the regions the venues name, as rd-location-ref-api does: all of them without a parameter or for `regionId=ALL`, 404 when none match the ids or descriptions asked for, and 400 for both parameters |
+| `addCourtVenues(CourtVenue...)` | `GET /refdata/location/court-venues`, `/venue-search` by name, site, address or postcode, and `/services` by service code, which ExUI reads for a work allocation user's locations. `GET /refdata/location/regions` gives the regions the venues name, as rd-location-ref-api does: all of them without a parameter or for `regionId=ALL`, 404 when none match the ids or descriptions asked for, and 400 for both parameters |
 
 ```java
 lib.setCommonDataList("AAA7", "HearingType",
@@ -876,7 +876,7 @@ site and court type. Every other row of `court-venues.json` is served.
 | `lov/<category>.json` | Values of the category for any service, each naming it in `service_id`, or none for every service | `GET /refdata/commondata/lov/categories/{category}` |
 | `lov/<service id>/<category>.json` | Values of the category for the service, such as `lov/AAA7/HearingType.json` | The same |
 | `caseflags/<service id>.json` | The service's case flags | `GET /refdata/commondata/caseflags/service-id={id}` |
-| `court-venues.json` | Court venues | `GET /refdata/location/court-venues`, and `/venue-search` by name, site, address or postcode. The regions they name answer `GET /refdata/location/regions` |
+| `court-venues.json` | Court venues | `GET /refdata/location/court-venues`, `/venue-search` by name, site, address or postcode, and `/services` by service code, which ExUI reads for a work allocation user's locations. The regions they name answer `GET /refdata/location/regions` |
 
 The lists of values are answered as rd-commondata-api answers them: a service's own values, or the
 values for every service if it has none, by `parentCategory`, `parentKey` and `key`, with

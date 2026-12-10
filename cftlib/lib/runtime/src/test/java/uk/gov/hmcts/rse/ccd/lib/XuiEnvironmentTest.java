@@ -275,7 +275,8 @@ class XuiEnvironmentTest {
             .containsEntry("HEALTH_WORK_ALLOCATION_TASK_API", "http://localhost:8087/health")
             .containsEntry("SERVICES_EM_DOCASSEMBLY_API", "http://localhost:5062")
             .containsEntry("SERVICES_DOCUMENTS_API", "http://localhost:5062")
-            .containsEntry("SERVICES_DOCUMENTS_API_V2", "http://localhost:5062");
+            // CDAM is in the stack, so uploads made in the browser go to it.
+            .containsEntry("SERVICES_DOCUMENTS_API_V2", "http://localhost:4455");
     }
 
     @Test
