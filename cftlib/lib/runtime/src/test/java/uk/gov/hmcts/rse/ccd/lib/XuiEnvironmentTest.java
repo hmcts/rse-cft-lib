@@ -275,7 +275,8 @@ class XuiEnvironmentTest {
             .containsEntry("HEALTH_WORK_ALLOCATION_TASK_API", "http://localhost:8087/health")
             .containsEntry("SERVICES_EM_DOCASSEMBLY_API", "http://localhost:5062")
             .containsEntry("SERVICES_DOCUMENTS_API", "http://localhost:5062")
-            .containsEntry("SERVICES_DOCUMENTS_API_V2", "http://localhost:5062");
+            // CDAM is in the stack, so uploads made in the browser go to it.
+            .containsEntry("SERVICES_DOCUMENTS_API_V2", "http://localhost:4455");
     }
 
     @Test
@@ -509,6 +510,18 @@ class XuiEnvironmentTest {
         } finally {
             BootConfig.set(new BootConfig());
         }
+    }
+
+    @Test
+    void givesXuiInAContainerTheJvmsHostForAnOrganisationStubOnLocalhost() {
+        var source = Map.of("RD_PROFESSIONAL_API_URL", "http://localhost:8765");
+
+        assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.DOCKER, 3000))
+            .containsEntry("SERVICES_PRD_API", "http://host.docker.internal:8765");
+        assertThat(XuiEnvironment.manageOrg(source, XuiEnvironment.Network.DOCKER, 3001))
+            .containsEntry("RD_PROFESSIONAL_API_SERVICE", "http://host.docker.internal:8765");
+        assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_PRD_API", "http://localhost:8765");
     }
 
     @Test

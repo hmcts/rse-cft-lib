@@ -222,6 +222,13 @@ public class CftLibPluginTest {
     }
 
     @Test
+    public void givesTaskManagementTheIssuersOfTheIdamInUse() {
+        // As an argument, which outranks the 'local' profile a build may run its own service with.
+        assertThat(Service.waTaskManagementApi.args)
+            .contains("--idam.security.allowed-issuers=${OIDC_ALLOWED_ISSUERS:${IDAM_API_URL}/o}");
+    }
+
+    @Test
     public void givesDataStoreTheIssuersOfTheIdamInUse() {
         // The simulator's, unless the environment names others.
         assertThat(Service.ccdDataStoreApi.args)

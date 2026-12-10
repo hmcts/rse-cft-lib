@@ -63,6 +63,13 @@ public class RefDataApi {
         return refData.searchCourtVenues(query);
     }
 
+    @GetMapping(value = "/refdata/location/court-venues/services", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ObjectNode> courtVenuesOfService(@RequestParam("service_code") String serviceCode) {
+        return refData.courtVenuesOfService(serviceCode)
+            .map(ResponseEntity::ok)
+            .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
     @GetMapping(value = "/refdata/location/regions", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<List<ObjectNode>> regions(
         @RequestParam(value = "regionId", required = false) String regionId,

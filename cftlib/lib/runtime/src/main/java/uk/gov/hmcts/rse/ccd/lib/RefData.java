@@ -282,6 +282,30 @@ public class RefData {
     }
 
     /**
+     * A service's court venues, as rd-location-ref-api's GET /refdata/location/court-venues/services answers them,
+     * which ExUI reads for the locations of a work allocation user. The venues are those that name the service
+     * code; when no venue names any, they are all a build's venues, which are its own service's. Empty when there
+     * are none, which rd-location-ref-api answers as not found.
+     */
+    public Optional<ObjectNode> courtVenuesOfService(String serviceCode) {
+        var all = venues().toList();
+        var named = all.stream().anyMatch(venue -> !venue.path("service_code").asText("").isBlank());
+        var venues = all.stream()
+            .filter(venue -> !named || serviceCode.equalsIgnoreCase(venue.path("service_code").asText("")))
+            .toList();
+        if (venues.isEmpty()) {
+            return Optional.empty();
+        }
+        var response = MAPPER.createObjectNode();
+        response.put("service_code", serviceCode);
+        for (var field : List.of("court_type_id", "court_type", "welsh_court_type")) {
+            response.put(field, venues.get(0).path(field).asText(""));
+        }
+        response.putArray("court_venues").addAll(venues);
+        return Optional.of(response);
+    }
+
+    /**
      * Court venues, as rd-location-ref-api's GET /refdata/location/court-venues/venue-search answers them: those whose
      * name, site, address or postcode contains the search string.
      */

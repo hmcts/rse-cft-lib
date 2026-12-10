@@ -31,7 +31,11 @@ public enum Service {
         "--REPLICATION_USERNAME=${RSE_LIB_DB_USERNAME:postgres}",
         "--REPLICATION_PASSWORD=${RSE_LIB_DB_PASSWORD:postgres}",
         "--POSTGRES_CLUSTER_HOST=${RSE_LIB_DB_HOST:localhost}",
-        "--CCD_URL=http://localhost:4452"
+        "--CCD_URL=http://localhost:4452",
+        // Task management only accepts tokens from these issuers. An argument, because its own 'local' profile
+        // names an IDAM on port 5556, and a build that runs its service with that profile gives it to every
+        // service: ExUI's task check then answers 401, and no event opens from a link.
+        "--idam.security.allowed-issuers=${OIDC_ALLOWED_ISSUERS:${IDAM_API_URL}/o}"
     ),
     // HMCTS's Camunda engine, built on the community edition. As in preview, services call its REST API without S2S.
     camundaBpm(Feature.camunda,

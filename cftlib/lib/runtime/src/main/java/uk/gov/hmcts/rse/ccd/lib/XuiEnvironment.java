@@ -132,8 +132,7 @@ final class XuiEnvironment {
         env.put("REDISCLOUD_URL", "http://localhost:6780");
         env.put("HEALTH_CCD_COMPONENT_API", datastore + "/health");
         env.put("HEALTH_CCD_DATA_API", datastore + "/health");
-        env.put("SERVICES_PRD_API", value(source, "RD_PROFESSIONAL_API_URL",
-            "http://rd-professional-api-aat.service.core-compute-aat.internal"));
+        env.put("SERVICES_PRD_API", professionalApi(source, network));
         env.put("APPINSIGHTS_INSTRUMENTATIONKEY", "TESTVAR");
         env.put("APPINSIGHTS_CONNECTION_STRING", APPINSIGHTS_CONNECTION_STRING);
         env.put("IDAM_SECRET", value(source, "XUI_OAUTH_SECRET", "AAAAAAAAAAAAAAA"));
@@ -298,8 +297,7 @@ final class XuiEnvironment {
             "https://idam-api.aat.platform.hmcts.net"));
         env.put("IDAM_WEB_SERVICE", value(source, "XUI_IDAM_LOGIN_URL",
             "https://idam-web-public.aat.platform.hmcts.net"));
-        env.put("RD_PROFESSIONAL_API_SERVICE", value(source, "RD_PROFESSIONAL_API_URL",
-            "http://rd-professional-api-aat.service.core-compute-aat.internal"));
+        env.put("RD_PROFESSIONAL_API_SERVICE", professionalApi(source, network));
         env.put("S2S_SERVICE", value(source, "XUI_S2S_URL",
             "http://rpe-service-auth-provider-aat.service.core-compute-aat.internal"));
         env.put("FEE_AND_PAY_API", "http://payment-api-aat.service.core-compute-aat.internal");
@@ -340,6 +338,17 @@ final class XuiEnvironment {
         passThrough(env, rawSource, "MANAGE_ORG_LINK");
 
         return forNetwork(env, network);
+    }
+
+    /**
+     * rd-professional-api, as XUI reaches it. RD_PROFESSIONAL_API_URL is the build's own service's variable, so it
+     * names the host as that service sees it: a stub on localhost is the JVM's host to XUI in a container.
+     */
+    private static String professionalApi(Map<String, String> source, Network network) {
+        var url = value(source, "RD_PROFESSIONAL_API_URL",
+            "http://rd-professional-api-aat.service.core-compute-aat.internal");
+        var host = "//" + jvmHost(source, network);
+        return url.replace("//localhost", host).replace("//127.0.0.1", host);
     }
 
     /**
@@ -419,7 +428,8 @@ final class XuiEnvironment {
         // Placeholders so the XUI health checks pass without these services running.
         resolved.put("XUI_EM_DOCASSEMBLY_API", value(source, "XUI_EM_DOCASSEMBLY_API", runtime));
         resolved.put("XUI_DOCUMENTS_API", value(source, "XUI_DOCUMENTS_API", runtime));
-        resolved.put("XUI_DOCUMENTS_API_V2", value(source, "XUI_DOCUMENTS_API_V2", runtime));
+        // Not XUI_DOCUMENTS_API_V2: that is CDAM, which is in the stack, and a placeholder there fails every upload
+        // made in the browser.
         return resolved;
     }
 

@@ -138,6 +138,39 @@ class RefDataTest {
     }
 
     @Test
+    void givesAServiceItsCourtVenues() throws IOException {
+        assertThat(refData.courtVenuesOfService("AAA7")).isEmpty();
+
+        write("court-venues.json", """
+            [
+              {"epimms_id": "20262", "court_type_id": "10", "court_type": "County Court"},
+              {"epimms_id": "827534", "court_type_id": "10", "court_type": "County Court"}
+            ]
+            """);
+
+        var venues = refData.courtVenuesOfService("AAA7").orElseThrow();
+        assertThat(venues.get("service_code").asText()).isEqualTo("AAA7");
+        assertThat(venues.get("court_type_id").asText()).isEqualTo("10");
+        assertThat(venues.get("court_type").asText()).isEqualTo("County Court");
+        assertThat(venues.get("court_venues")).extracting(venue -> venue.get("epimms_id").asText())
+            .containsExactly("20262", "827534");
+    }
+
+    @Test
+    void givesAServiceOnlyTheCourtVenuesThatNameIt() throws IOException {
+        write("court-venues.json", """
+            [
+              {"epimms_id": "20262", "court_type_id": "10", "service_code": "AAA7"},
+              {"epimms_id": "111", "court_type_id": "17", "service_code": "BBA3"}
+            ]
+            """);
+
+        assertThat(refData.courtVenuesOfService("aaa7").orElseThrow().get("court_venues"))
+            .extracting(venue -> venue.get("epimms_id").asText()).containsExactly("20262");
+        assertThat(refData.courtVenuesOfService("ABA5")).isEmpty();
+    }
+
+    @Test
     void findsCourtVenuesByIdAndBySearch() throws IOException {
         write("court-venues.json", """
             [

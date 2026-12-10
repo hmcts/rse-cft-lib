@@ -47,13 +47,21 @@ public class ESIndexer {
             while (true) {
                 Thread.sleep(1000);
 
+                // A case an event is still writing is left for the next pass. Waiting for it can deadlock with an
+                // event that locks more than one case, such as one on a case and its parent, and an unhandled
+                // exception on this thread stops the stack.
                 // Replicates the behaviour of the previous logstash configuration.
                 // https://github.com/hmcts/rse-cft-lib/blob/94aa0edeb0e1a4337a411ed8e6e20f170ed30bae/cftlib/lib/runtime/compose/logstash/logstash_conf.in#L3
                 var results = c.prepareStatement("""
                           with updated as (
                             update case_data
                             set marked_by_logstash = true
-                            where not marked_by_logstash
+                            where id in (
+                              select id from case_data
+                              where not marked_by_logstash
+                              order by id
+                              for update skip locked
+                            )
                             returning *
                           )
                           select id, case_type_id, index_id, row_to_json(row)::jsonb as row
