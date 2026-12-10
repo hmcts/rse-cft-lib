@@ -513,6 +513,18 @@ class XuiEnvironmentTest {
     }
 
     @Test
+    void givesXuiInAContainerTheJvmsHostForAnOrganisationStubOnLocalhost() {
+        var source = Map.of("RD_PROFESSIONAL_API_URL", "http://localhost:8765");
+
+        assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.DOCKER, 3000))
+            .containsEntry("SERVICES_PRD_API", "http://host.docker.internal:8765");
+        assertThat(XuiEnvironment.manageOrg(source, XuiEnvironment.Network.DOCKER, 3001))
+            .containsEntry("RD_PROFESSIONAL_API_SERVICE", "http://host.docker.internal:8765");
+        assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("SERVICES_PRD_API", "http://localhost:8765");
+    }
+
+    @Test
     void theHmcFeatureLeavesAHearingServiceOverrideAlone() {
         var source = Map.of("RSE_LIB_AUTH-MODE", "localAuth", "RSE_LIB_FEATURES", "hmc",
             "XUI_SERVICES_HMC_HEARINGS_COMPONENT_API", "http://hmc");
