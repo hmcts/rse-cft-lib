@@ -277,6 +277,9 @@ The manage cases port can be overridden using the environment variable `XUI_PORT
 To pass arbitrary environment variables into the XUI manage cases container, prefix them with `RSE_LIB_XUI_ENV_`.
 For example, set `RSE_LIB_XUI_ENV_DECENTRALISED_EVENT_BASE_URLS='{"E2E":"https://example.com"}'`.
 
+Document upload throttling is off by default, so that test suites can upload in quick succession.
+To turn it back on, set `RSE_LIB_XUI_ENV_DOCUMENT_UPLOAD_THROTTLE_INITIAL_MS` and `RSE_LIB_XUI_ENV_DOCUMENT_UPLOAD_THROTTLE_MAX_MS`.
+
 ElasticSearch indexing is handled by a simple poller [functionally equivalent to logstash](cftlib/lib/runtime/src/main/java/uk/gov/hmcts/rse/ccd/lib/ESIndexer.java)
 
 ### 4. Debugging

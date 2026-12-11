@@ -164,6 +164,8 @@ final class XuiEnvironment {
                 "http://fis-hmc-api-aat.service.core-compute-aat.internal"));
         env.put("SERVICES_JUDICIAL_BOOKING_API_PATH", value(source, "SERVICES_JUDICIAL_BOOKING_API_PATH",
             "http://am-judicial-booking-service-aat.service.core-compute-aat.internal"));
+        env.put("DOCUMENT_UPLOAD_THROTTLE_INITIAL_MS", "0");
+        env.put("DOCUMENT_UPLOAD_THROTTLE_MAX_MS", "0");
 
         var services = Features.enabled(source, "hmc")
             ? BootConfig.get().hearingsServices() : List.<HearingsService>of();

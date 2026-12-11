@@ -82,7 +82,9 @@ class XuiEnvironmentTest {
         Map.entry("SERVICES_HEARINGS_COMPONENT_API_PRIVATELAW",
             "http://fis-hmc-api-aat.service.core-compute-aat.internal"),
         Map.entry("SERVICES_JUDICIAL_BOOKING_API_PATH",
-            "http://am-judicial-booking-service-aat.service.core-compute-aat.internal"));
+            "http://am-judicial-booking-service-aat.service.core-compute-aat.internal"),
+        Map.entry("DOCUMENT_UPLOAD_THROTTLE_INITIAL_MS", "0"),
+        Map.entry("DOCUMENT_UPLOAD_THROTTLE_MAX_MS", "0"));
 
     /**
      * The manage organisations environment as the compose file declared it, with no variables set.
@@ -233,6 +235,17 @@ class XuiEnvironmentTest {
             .containsEntry("SYSTEM_USER_PASSWORD", "pass")
             .containsEntry("SERVICES_WORK_ALLOCATION_TASK_API", "http://wa")
             .containsEntry("HEALTH_WORK_ALLOCATION_TASK_API", "http://wa/health");
+    }
+
+    @Test
+    void theDocumentUploadThrottleCanBeTurnedBackOn() {
+        var source = Map.of(
+            "RSE_LIB_XUI_ENV_DOCUMENT_UPLOAD_THROTTLE_INITIAL_MS", "5000",
+            "RSE_LIB_XUI_ENV_DOCUMENT_UPLOAD_THROTTLE_MAX_MS", "180000");
+
+        assertThat(XuiEnvironment.manageCases(source, XuiEnvironment.Network.HOST, 3000))
+            .containsEntry("DOCUMENT_UPLOAD_THROTTLE_INITIAL_MS", "5000")
+            .containsEntry("DOCUMENT_UPLOAD_THROTTLE_MAX_MS", "180000");
     }
 
     @Test
