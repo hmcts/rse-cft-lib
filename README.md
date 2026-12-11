@@ -553,7 +553,7 @@ The cftlib maintains a log file per service in your build directory; `build/cftl
 Each release publishes `hmctsprod.azurecr.io/rse/cftlib:<version>`, a base for running your service under cftlib in
 one pod, as [hmcts/chart-cftlib](https://github.com/hmcts/chart-cftlib) does. It holds a JDK, node for XUI and what a
 process mode boot of that release downloads or builds: the plugin and every feature's service jars in the Gradle cache,
-XUI checked out and built, and the embedded postgres binaries. `/app` is empty. Your image copies your build in and
+XUI manage cases checked out and built, and the embedded postgres binaries. Manage org is not built. `/app` is empty. Your image copies your build in and
 compiles it, which also fetches your own dependencies, so the pod can then boot `--offline`:
 
 ```dockerfile
@@ -564,8 +564,8 @@ RUN ./gradlew --no-daemon classes cftlibClasses cftlibTestClasses writeManifestR
 ```
 
 Use the version your build applies the plugin at. With the `hmc` feature, add the hearings services' manifest tasks
-(`writeManifesthmc-cft-hearing-service`, `writeManifesthmc-hmi-inbound-adapter`, `writeManifesthmc-hmi-outbound-adapter`)
-with `RSE_LIB_FEATURES` set, as a boot that never ran with them would otherwise look them up at start.
+(`writeManifesthmc-cft-hearing-service`, `writeManifesthmc-hmi-inbound-adapter`, `writeManifesthmc-hmi-outbound-adapter`),
+as the pod would otherwise look the hearings services up at start.
 
 ## Building the cftlib
 

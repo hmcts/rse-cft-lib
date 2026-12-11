@@ -4,6 +4,7 @@
 # postgres binaries, and then removes the project. A team's image copies its own build in on top and resolves only its
 # own dependencies.
 set -euo pipefail
+: "${CFTLIB_VERSION:?build with --build-arg CFTLIB_VERSION=<the rse-cft-lib release>}"
 
 project=/tmp/cftlib-image
 cd "$project"
@@ -47,7 +48,7 @@ public class XuiBuild {
         while (true) {
             if (Files.isDirectory(marker)) {
                 try (Stream<Path> files = Files.list(marker)) {
-                    if (files.anyMatch(file -> file.toString().endsWith(".built"))) {
+                    if (files.anyMatch(file -> file.toString().endsWith(".built") && written(file))) {
                         System.exit(0);
                     }
                 }
@@ -56,6 +57,15 @@ public class XuiBuild {
                 System.exit(1);
             }
             Thread.sleep(2000);
+        }
+    }
+
+    // The marker is created before its contents are written, so an empty one is still being written.
+    private static boolean written(Path marker) {
+        try {
+            return Files.size(marker) > 0;
+        } catch (java.io.IOException e) {
+            return false;
         }
     }
 }
