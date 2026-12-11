@@ -1,0 +1,7 @@
+*
+!gradlew
+!gradle
+!image/project
+!image/warm.sh
+image/project/build
+image/project/.gradle

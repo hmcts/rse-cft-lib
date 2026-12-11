@@ -548,6 +548,25 @@ With spring devtools on the classpath your application will automatically reload
 
 The cftlib maintains a log file per service in your build directory; `build/cftlib/logs`.
 
+### A preview image
+
+Each release publishes `hmctsprod.azurecr.io/rse/cftlib:<version>`, a base for running your service under cftlib in
+one pod, as [hmcts/chart-cftlib](https://github.com/hmcts/chart-cftlib) does. It holds a JDK, node for XUI and what a
+process mode boot of that release downloads or builds: the plugin and every feature's service jars in the Gradle cache,
+XUI manage cases checked out and built, and the embedded postgres binaries. Manage org is not built. `/app` is empty. Your image copies your build in and
+compiles it, which also fetches your own dependencies, so the pod can then boot `--offline`:
+
+```dockerfile
+ARG CFTLIB_VERSION
+FROM hmctsprod.azurecr.io/rse/cftlib:${CFTLIB_VERSION}
+COPY --chown=1000:1000 . /app
+RUN ./gradlew --no-daemon classes cftlibClasses cftlibTestClasses writeManifestRuntime writeServiceBusConfig
+```
+
+Use the version your build applies the plugin at. With the `hmc` feature, add the hearings services' manifest tasks
+(`writeManifesthmc-cft-hearing-service`, `writeManifesthmc-hmi-inbound-adapter`, `writeManifesthmc-hmi-outbound-adapter`),
+as the pod would otherwise look the hearings services up at start.
+
 ## Building the cftlib
 
 The Cftlib build requires JDK 21 and JDK 25. Docassembly builds with JDK 25,
