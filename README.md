@@ -775,7 +775,9 @@ A service that requests hearings declares itself with `addHearingsService` in a
   `hmc-to-<jurisdiction>-subscription` unless `withSubscription` names it, and it wins over a
   subscription of the same name in a `RSE_LIB_SERVICEBUS_CONFIG` file. Use `withSubscription` to
   give the name the application is configured to read, where that isn't the default, as with
-  `ST_CIC`'s `hmc-to-st_cic-subscription`.
+  `ST_CIC`'s `hmc-to-st_cic-subscription`. With `RSE_LIB_HMC_TO_CFT_CONNECTION_STRING` set, HMC
+  publishes to the real topic instead and this subscription receives nothing: create the
+  service's subscription, with the same filter, on that topic.
 
 #### Running the Service Bus emulator outside cftlib
 
@@ -790,7 +792,7 @@ Service Bus gate, and services and tests connect as they do to cftlib's own emul
 | `RSE_LIB_SERVICEBUS` | `docker` | `docker` starts the emulator with compose, `external` leaves it to you |
 | `RSE_LIB_SERVICEBUS_HOST` | `localhost` | Host of the emulator, for the health check and the connection string. Used only with `external`. AMQP is port 5672, which Azure SDKs other than .NET assume |
 | `SERVICEBUS_HTTP_PORT` | `5300` | The emulator's health port |
-| `RSE_LIB_HMC_TO_CFT_CONNECTION_STRING`, `RSE_LIB_HMC_TO_CFT_TOPIC` | the emulator, `hmc-to-cft` | Where `hmc` publishes hearing updates for services. Set both, to a real Service Bus topic, when your service reads it with a client the emulator does not support, such as JMS. HMC's queues to and from HMI stay on the emulator, which must still run. Create the topic and your service's subscription yourself |
+| `RSE_LIB_HMC_TO_CFT_CONNECTION_STRING`, `RSE_LIB_HMC_TO_CFT_TOPIC` | the emulator, `hmc-to-cft` | Where `hmc` publishes hearing updates for services. Set both, to a real Service Bus topic, when your service should read it from one, for example a client the emulator does not support, such as JMS. HMC's queues to and from HMI stay on the emulator, which must still run. Create the topic and your service's subscription yourself |
 
 Run two containers, as in cftlib's compose file, with the same password in both:
 
