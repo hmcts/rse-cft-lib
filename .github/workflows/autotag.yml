@@ -11,6 +11,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version_tag.outputs.next_version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,3 +47,35 @@ jobs:
           AZURE_DEVOPS_ARTIFACT_TOKEN: ${{ secrets.AZURE_DEVOPS_ARTIFACT_TOKEN }}
           RELEASE_VERSION: ${{ steps.version_tag.outputs.next_version }}
         shell: bash
+
+  # The base image for teams' single-pod cftlib previews, warmed with the release just published.
+  image:
+    needs: release
+    runs-on: ubuntu-latest
+    environment: acr-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+
+      - name: Az CLI login
+        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43
+        with:
+          client-id: 82f79201-9a30-4160-b264-7bbed775c7f4
+          tenant-id: 531ff96d-0ae9-462a-8d2d-bec7c0b42082
+          allow-no-subscriptions: true
+
+      - name: ACR Login
+        run: az acr login --name hmctsprod
+
+      - name: Build and push
+        run: |
+          image=hmctsprod.azurecr.io/rse/cftlib:${VERSION}
+          docker build -f cftlib/image/Dockerfile --build-arg CFTLIB_VERSION="$VERSION" -t "$image" cftlib
+          docker push "$image"
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
