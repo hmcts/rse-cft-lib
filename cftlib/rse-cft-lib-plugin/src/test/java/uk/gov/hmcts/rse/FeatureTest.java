@@ -54,10 +54,30 @@ public class FeatureTest {
 
         assertThatThrownBy(task::checkFeaturesSupportAuthMode)
             .isInstanceOf(InvalidUserDataException.class)
-            .hasMessageContaining("The refData feature needs authMode = AuthMode.Local");
+            .hasMessageContaining("The refData feature needs authMode = AuthMode.Local")
+            .hasMessageContaining("reference data that ExUI reads")
+            .hasMessageNotContaining("S2S simulator");
 
         task.authMode = AuthMode.Local;
         task.checkFeaturesSupportAuthMode();
+    }
+
+    @Test
+    public void thePaymentStandInsNeedLocalAuth() {
+        var project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        var task = project.getTasks().create("bootWithCCD", CftlibExec.class);
+        task.features("payments");
+
+        assertThatThrownBy(task::checkFeaturesSupportAuthMode)
+            .isInstanceOf(InvalidUserDataException.class)
+            .hasMessageContaining("The payments feature needs authMode = AuthMode.Local")
+            .hasMessageContaining("service token from the S2S simulator")
+            .hasMessageNotContaining("reference data");
+
+        task.authMode = AuthMode.Local;
+        task.checkFeaturesSupportAuthMode();
+        assertThat(task.getResolvedFeatures()).containsExactly(Feature.payments);
     }
 
     @Test

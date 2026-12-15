@@ -67,6 +67,8 @@ cftlibTest {
     // RefDataTests: the reference data ExUI reads, from CFTLibConfig and src/cftlib/refdata. hmc brings it too, but
     // needs docker.
     features 'refData'
+    // PaymentsTests: the payment service and GOV.UK Pay stand-ins, at the runtime's port.
+    features 'payments'
     def externalServiceBus = (System.getenv('RSE_LIB_SERVICEBUS') ?: '').trim().equalsIgnoreCase('external')
     if (System.getenv('RSE_LIB_DEPENDENCY_MODE') != 'process' || externalServiceBus) {
         // ServiceBusTests and HmcTests: hearings, which bring the Service Bus emulator, a container.

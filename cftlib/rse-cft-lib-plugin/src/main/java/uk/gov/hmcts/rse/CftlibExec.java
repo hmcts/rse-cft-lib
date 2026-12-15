@@ -80,11 +80,12 @@ public class CftlibExec extends JavaExec {
         if (getResolvedAuthMode() == AuthMode.Local) {
             return;
         }
-        var localOnly = getResolvedFeatures().stream().filter(Feature::requiresLocalAuth).map(Enum::name).toList();
+        var localOnly = getResolvedFeatures().stream().filter(Feature::requiresLocalAuth).toList();
         if (!localOnly.isEmpty()) {
-            throw new InvalidUserDataException("The " + String.join(" and ", localOnly)
-                + (localOnly.size() == 1 ? " feature needs" : " features need") + " authMode = AuthMode.Local on "
-                + getName() + ", since it serves the reference data that ExUI reads from AAT otherwise.");
+            throw new InvalidUserDataException(localOnly.stream()
+                .map(feature -> "The " + feature.name() + " feature needs authMode = AuthMode.Local on " + getName()
+                    + ", since " + feature.localAuthReason() + ".")
+                .collect(Collectors.joining(" ")));
         }
     }
 

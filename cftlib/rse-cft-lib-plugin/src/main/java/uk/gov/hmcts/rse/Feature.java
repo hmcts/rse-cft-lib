@@ -25,6 +25,9 @@ public enum Feature {
     // A stand-in for the reference data ExUI reads: rd-commondata-api's lists of values and case flags,
     // rd-location-ref-api's court venues and rd-judicial-api's judges, from files the service supplies.
     refData(List.of(), List.of()),
+    // Stand-ins for the HMCTS payment service (ccpay-payment-app) and GOV.UK Pay's hosted card pages, which call
+    // a service back when it is paid.
+    payments(List.of(), List.of()),
     // Hearings: hmc-cft-hearing-service and both HMI adapters in-process, on the Service Bus emulator, with a
     // stand-in for HMI. ExUI's hearing journeys read reference data.
     hmc(List.of(), List.of(servicebus, localServices, refData));
@@ -41,11 +44,24 @@ public enum Feature {
 
     /**
      * Whether the feature only runs with local auth. The reference data stand-in replaces what ExUI reads, which with
-     * AAT auth is AAT's own. Work allocation and hearings sign their system users in to whichever IDAM is in use, and
-     * the document and IDAM endpoints of localServices are not mounted with AAT auth.
+     * AAT auth is AAT's own, and the payment stand-in calls services back with a token from the S2S simulator. Work
+     * allocation and hearings sign their system users in to whichever IDAM is in use, and the document and IDAM
+     * endpoints of localServices are not mounted with AAT auth.
      */
     public boolean requiresLocalAuth() {
-        return this == refData;
+        return this == refData || this == payments;
+    }
+
+    /**
+     * Why the feature needs local auth, for the message that refuses it with AAT auth.
+     */
+    public String localAuthReason() {
+        return switch (this) {
+            case refData -> "it serves the reference data that ExUI reads from AAT otherwise";
+            case payments -> "it calls services back with a service token from the S2S simulator, "
+                + "which AAT auth does not run";
+            default -> "it needs the local simulators";
+        };
     }
 
     /**
