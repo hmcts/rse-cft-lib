@@ -442,8 +442,11 @@ Services run on the following default ports:
 | XUI Manage org | 3001 |
 | IDAM Simulator* | 5062 |
 | S2S Simulator* | 8489 |
+| Payment service and GOV.UK Pay stand-ins\*\* | 8489 (the S2S simulator's) |
 
 \* When running AuthMode.Local
+
+\*\* With the `payments` feature, on the S2S simulator's port under `/payments` and `/payment-web`
 
 ### Clean boot
 
@@ -675,6 +678,7 @@ consumer overrides are preserved.
 | `localServices` | Local dm-store and IDAM compatibility endpoints; data-store system user | Local auth, otherwise has no effect |
 | `wa` | Work allocation services and case-event delivery | `camunda`, `localServices` |
 | `refData` | A stand-in for the reference data ExUI reads, which the service supplies | Local auth |
+| `payments` | Stand-ins for the HMCTS payment service and GOV.UK Pay's hosted card pages, which call the service back when a payment is made | Local auth |
 | `hmc` | Hearing service, HMI adapters, and an HMI stand-in answered from a page or tests | `servicebus`, `localServices`, and `refData` with local auth |
 
 For documents alone, set `features 'localServices'` and `authMode = AuthMode.Local`.
@@ -723,6 +727,70 @@ ExUI reads AAT's reference data, and calls the hearing service in this JVM when 
 does nothing, as its dm-store and IDAM endpoints are not mounted and the data-store system user is AAT's. The
 services' own AAT configuration, such as their S2S secrets, still comes from the AAT environment as for other
 services.
+
+#### Payments and the GOV.UK Pay stand-in
+
+With `payments` (and `authMode = AuthMode.Local`), the runtime stands in for the HMCTS payment service
+(ccpay-payment-app) and for GOV.UK Pay's hosted card pages, on the S2S simulator's port, so a service can take a
+payment without a payment service of its own or WireMock stubs. State is in memory and goes when cftlib restarts.
+
+```groovy
+bootWithCCD {
+    authMode = uk.gov.hmcts.rse.AuthMode.Local
+    features 'payments'
+}
+```
+
+Point the service at it, as it would at ccpay, for example `PAYMENT_API_URL=http://localhost:8489/payments`.
+Whatever the service sends as `call_back_url` when it creates a service request is called when the request is paid,
+so it should be an address the cftlib JVM can reach, such as `http://localhost:<service port>/payment-update`.
+
+| Endpoint | As ccpay |
+| -------- | -------- |
+| `GET /payments/health` | |
+| `POST /payments/service-request` | Creates a service request, `201` with `service_request_reference` (`YYYY-<13 digits>`). It needs the fields ccpay requires: a 16 digit `ccd_case_number`, `fees`, `case_payment_request`, `case_reference`, `call_back_url` and `hmcts_org_id`, else `422`. Its amount is the sum of the fees' `calculated_amount` |
+| `POST /payments/service-request/{ref}/card-payments` | Starts a card payment: `201` with `payment_reference` (`RC-NNNN-NNNN-NNNN-NNNN`), `external_reference`, `status` `Initiated`, `date_created` and a `next_url` on the hosted pages. `amount` must be the service request's (`417`), and a paid service request is refused (`412`). A new payment fails the service request's earlier unfinished ones |
+| `POST /payments/service-request/{ref}/pba-payments` | Pays by account: `201` with `status` `Success`, and the callback follows a moment after the response. It needs `amount`, `account_number`, `customer_reference`, `idempotency_key` and `organisation_name`. Every account has the funds |
+| `GET /payments/card-payments/{internalReference}/status` | The payment's `status`: `Initiated`, `Success`, or `Failed`, which is what ccpay makes of GOV.UK Pay's failed, cancelled and error. The internal reference is in the hosted pages' return, below |
+
+The user pays at `next_url` (`/payment-web/card-payment/{internalReference}`), which looks as GOV.UK Pay's pages do,
+with the vendored govuk-frontend stylesheet and no fonts or crest. These cards are accepted, as in GOV.UK Pay's sandbox:
+
+| Card number | Result |
+| ----------- | ------ |
+| `4444333322221111`, `4242424242424242`, `4111111111111111`, and the other GOV.UK Pay sandbox cards that authorise a payment (listed in [`Payments`](cftlib/lib/runtime/src/main/java/uk/gov/hmcts/rse/ccd/lib/Payments.java)) | The user reviews and confirms the payment |
+| `4000000000000002`, `4000000000000069`, `4000000000000127` | Declined |
+| Any other number, such as `4000000000000119` | A technical problem |
+
+Declined, a technical problem and cancelling (the "Cancel payment" link) leave the payment `Failed` and take the user
+back to the service with no callback. Confirming makes it `Success`. Every route back to the service is
+`<return-url>/<internalReference>/confirmation`, where `return-url` is the one the service gave when starting the card
+payment, and the service reads the payment's status by that internal reference. Everything the user types or the
+service sent that a page echoes is HTML-escaped.
+
+When a service request is paid, by card on confirmation (before the user is sent back) or by PBA, the service is
+called as ccpay-callback-function does it: a `PUT` to its `call_back_url`, with a `ServiceAuthorization` of a token for
+`payment_app` from the S2S simulator, and a body of
+
+```json
+{
+  "service_request_reference": "2026-1785000000000",
+  "ccd_case_number": "1234567890123456",
+  "service_request_amount": 25.00,
+  "service_request_status": "Paid",
+  "payment": {
+    "payment_amount": 25.00,
+    "payment_reference": "RC-1234-5678-9012-3456",
+    "payment_method": "card",
+    "case_reference": "the service's case_reference",
+    "account_number": ""
+  }
+}
+```
+
+`payment_method` is `payment by account` for PBA, with the `account_number`. A callback that is refused or fails is
+logged and not retried. If the browser reaches the runtime by another address than the service does, set
+`RSE_LIB_PAYMENTS_WEB_URL` to the one the browser uses and `next_url` is built on it.
 
 #### Hearings and the HMI stand-in
 

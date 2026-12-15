@@ -1,0 +1,30 @@
+        <div class="govuk-notification-banner" role="region" aria-labelledby="govuk-notification-banner-title" data-module="govuk-notification-banner">
+          <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="govuk-notification-banner-title">Important</h2>
+          </div>
+          <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">This is a test page. No money will be taken.</p>
+            <p class="govuk-body">Contact the service you’re trying to pay for if you are trying to make a payment.</p>
+          </div>
+        </div>
+        <h1 class="govuk-heading-xl govuk-!-margin-bottom-6">Confirm your payment</h1>
+        <div class="payment-summary">
+          <h2 class="govuk-heading-m">Payment summary</h2>
+          <p id="payment-description" class="govuk-body">card payment</p>
+          <p class="govuk-body govuk-!-margin-bottom-0">
+            Total amount:
+            <span id="amount" class="govuk-!-font-size-36 govuk-!-font-weight-bold">£{{amount}}</span>
+          </p>
+        </div>
+        <h2 class="govuk-heading-m">Card details</h2>
+        <dl class="govuk-summary-list">
+          <div class="govuk-summary-list__row"><dt class="govuk-summary-list__key">Card number</dt><dd class="govuk-summary-list__value" id="card-number">************{{lastFour}}</dd></div>
+          <div class="govuk-summary-list__row"><dt class="govuk-summary-list__key">Expiry date</dt><dd class="govuk-summary-list__value" id="expiry-date">{{expiryMonth}}/{{expiryYear}}</dd></div>
+          <div class="govuk-summary-list__row"><dt class="govuk-summary-list__key">Name on card</dt><dd class="govuk-summary-list__value" id="cardholder-name">{{cardholderName}}</dd></div>
+          <div class="govuk-summary-list__row"><dt class="govuk-summary-list__key">Billing address</dt><dd class="govuk-summary-list__value" id="address">{{address}}</dd></div>
+          <div class="govuk-summary-list__row"><dt class="govuk-summary-list__key">Confirmation email</dt><dd class="govuk-summary-list__value" id="email">{{email}}</dd></div>
+        </dl>
+        <form method="POST" action="/payment-web/card-payment/{{reference}}/confirm">
+          <button type="submit" id="confirm" class="govuk-button" data-module="govuk-button">Confirm payment</button>
+        </form>
+        <p class="govuk-body"><a class="govuk-link" id="cancel-payment" href="/payment-web/card-payment/{{reference}}/cancel">Cancel payment</a></p>

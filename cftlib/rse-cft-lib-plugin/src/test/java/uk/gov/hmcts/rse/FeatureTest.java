@@ -61,6 +61,22 @@ public class FeatureTest {
     }
 
     @Test
+    public void thePaymentStandInsNeedLocalAuth() {
+        var project = ProjectBuilder.builder().build();
+        project.getPlugins().apply("java");
+        var task = project.getTasks().create("bootWithCCD", CftlibExec.class);
+        task.features("payments");
+
+        assertThatThrownBy(task::checkFeaturesSupportAuthMode)
+            .isInstanceOf(InvalidUserDataException.class)
+            .hasMessageContaining("The payments feature needs authMode = AuthMode.Local");
+
+        task.authMode = AuthMode.Local;
+        task.checkFeaturesSupportAuthMode();
+        assertThat(task.getResolvedFeatures()).containsExactly(Feature.payments);
+    }
+
+    @Test
     public void workAllocationAndHearingsRunWithAatAuth() {
         var project = ProjectBuilder.builder().build();
         project.getPlugins().apply("java");
