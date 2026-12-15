@@ -237,8 +237,9 @@ public class Payments {
      */
     public synchronized CardPayment createCardPayment(String serviceRequestReference, JsonNode body) {
         final var amount = amount(body);
-        if (body.path("currency").asText("").isBlank()) {
-            throw new Rejection(422, "currency can't be Blank");
+        if (!"GBP".equalsIgnoreCase(body.path("currency").asText(""))) {
+            throw new Rejection(422, body.path("currency").asText("").isBlank()
+                ? "currency can't be Blank" : "Invalid currency. Accepted value GBP");
         }
         final var requested = body.path("language").asText("");
         if (requested.isBlank()) {

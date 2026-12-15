@@ -489,6 +489,9 @@ class PaymentsTest {
             "{\"amount\": 100.00, \"language\": \"en\", \"return-url\": \"http://r.example\"}");
         assertThat(missingCurrency.statusCode()).isEqualTo(422);
         assertThat(missingCurrency.body()).contains("currency can't be Blank");
+        assertThat(post(url,
+            "{\"amount\": 100.00, \"currency\": \"EUR\", \"language\": \"en\", \"return-url\": \"http://r.example\"}")
+            .statusCode()).isEqualTo(422);
         assertThat(post(url, "{\"currency\": \"GBP\", \"language\": \"en\", \"return-url\": \"http://r.example\"}")
             .statusCode()).isEqualTo(422);
         assertThat(post(url, "{\"amount\": 100.00, \"currency\": \"GBP\", \"language\": \"en\"}").statusCode())
