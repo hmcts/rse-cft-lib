@@ -156,6 +156,7 @@ public class PaymentWeb {
     }
 
     private static ResponseEntity<String> redirect(Payments.CardPayment payment) {
-        return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create(payment.returnTo())).build();
+        // The URL as the service gave it, which a java.net.URI may not parse.
+        return ResponseEntity.status(HttpStatus.SEE_OTHER).header(HttpHeaders.LOCATION, payment.returnTo()).build();
     }
 }

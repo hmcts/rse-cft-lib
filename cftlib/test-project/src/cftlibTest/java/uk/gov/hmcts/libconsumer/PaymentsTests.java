@@ -74,9 +74,9 @@ class PaymentsTests extends CftlibTest {
         var serviceRequest = gson.fromJson(created.body(), JsonObject.class).get("service_request_reference")
             .getAsString();
 
+        var card = send("POST", "/payments/service-request/" + serviceRequest + "/card-payments",
             "{\"amount\": 25.00, \"currency\": \"GBP\", \"language\": \"en\", "
                 + "\"return-url\": \"http://x.example/pay\"}");
-            "{\"amount\": 25.00, \"currency\": \"GBP\", \"language\": \"en\", \"return-url\": \"http://x.example/pay\"}");
         var nextUrl = gson.fromJson(card.body(), JsonObject.class).get("next_url").getAsString();
         assertThat(nextUrl, startsWith(RUNTIME + "/payment-web/card-payment/"));
         assertThat(http.send(HttpRequest.newBuilder(URI.create(nextUrl)).build(),

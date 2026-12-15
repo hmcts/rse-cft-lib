@@ -56,6 +56,7 @@ class PaymentsTest {
     private final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
     private final BlockingQueue<Callback> callbacks = new LinkedBlockingQueue<>();
     private final AtomicInteger refusals = new AtomicInteger();
+    private volatile java.util.concurrent.CountDownLatch refused = new java.util.concurrent.CountDownLatch(1);
     private Payments payments;
     private AnnotationConfigApplicationContext context;
     private LoopResources loops;
@@ -66,7 +67,7 @@ class PaymentsTest {
     @BeforeEach
     void setUp() throws IOException {
         payments = new Payments(() -> new uk.gov.hmcts.rse.ccd.lib.controller.S2S()
-            .lease(Map.of("microservice", Payments.CALLBACK_SERVICE)).getBody(), Duration.ofMillis(50));
+            .lease(Map.of("microservice", Payments.CALLBACK_SERVICE)).getBody(), Duration.ofMillis(300));
         context = new AnnotationConfigApplicationContext();
         context.register(WebConfig.class);
         context.getBeanFactory().registerSingleton("paymentApi", new PaymentApi(payments));
@@ -83,6 +84,7 @@ class PaymentsTest {
             var raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             if (refusals.getAndDecrement() > 0) {
                 exchange.sendResponseHeaders(500, -1);
+                refused.countDown();
             } else {
                 callbacks.add(new Callback(exchange.getRequestMethod(),
                     exchange.getRequestHeaders().getFirst("ServiceAuthorization"), raw, JSON.readTree(raw)));
@@ -279,6 +281,22 @@ class PaymentsTest {
     }
 
     @Test
+    void doesNotRetryACallbackAfterANewerOneForTheServiceRequest() throws Exception {
+        refusals.set(1);
+        final var nextUrl = nextUrl(createCardPayment(createServiceRequest("100.00"), "100.00"));
+        final var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+        status(internalReference);
+        assertThat(refused.await(10, TimeUnit.SECONDS)).isTrue();
+        submitCard(nextUrl, "4242424242424242", "Pat Smith");
+        post(nextUrl + "/confirm", Map.of());
+
+        status(internalReference);
+
+        assertThat(nextCallback().body().get("service_request_status").asText()).isEqualTo("Paid");
+        assertThat(callbacks.poll(1, TimeUnit.SECONDS)).isNull();
+    }
+
+    @Test
     void retriesACallbackTheServiceRefuses() throws Exception {
         refusals.set(2);
 
@@ -408,7 +426,15 @@ class PaymentsTest {
 
         assertThat(createCardPayment(serviceRequest, "100.00", "not a url").statusCode()).isEqualTo(422);
         assertThat(createCardPayment(serviceRequest, "100.00", "ftp://x.example/a").statusCode()).isEqualTo(422);
-        var underscore = createCardPayment(serviceRequest, "100.00", "http://my_frontend:3000/pay");
+        var spaced = createCardPayment(serviceRequest, "100.00", "http://localhost:3000/pay?next=a b");
+        final var spacedUrl = nextUrl(spaced);
+        submitCard(spacedUrl, "4242424242424242", "Pat Smith");
+        assertThat(post(spacedUrl + "/confirm", Map.of()).headers().firstValue("Location")).hasValue(
+            "http://localhost:3000/pay?next=a b/" + spacedUrl.substring(spacedUrl.lastIndexOf('/') + 1)
+                + "/confirmation&language=en");
+        var other = createServiceRequest("100.00");
+        assertThat(createCardPayment(other, "99.00", "not a url").statusCode()).isEqualTo(422);
+        var underscore = createCardPayment(other, "100.00", "http://my_frontend:3000/pay");
         var nextUrl = nextUrl(underscore);
         final var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
         submitCard(nextUrl, "4242424242424242", "Pat Smith");

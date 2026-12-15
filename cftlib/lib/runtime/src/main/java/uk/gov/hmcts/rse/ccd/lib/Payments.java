@@ -19,6 +19,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -102,6 +103,7 @@ public class Payments {
         final String callBackUrl;
         final BigDecimal amount;
         volatile boolean paid;
+        final AtomicLong latestCallback = new AtomicLong();
 
         ServiceRequest(String reference, JsonNode body, BigDecimal amount) {
             this.reference = reference;
@@ -246,15 +248,15 @@ public class Payments {
         if (returnUrl.isBlank()) {
             throw new Rejection(422, "return-url can't be Blank");
         }
+        if (!isHttpUrl(returnUrl)) {
+            throw new Rejection(422, "return-url is not a valid HTTP URL");
+        }
         final var serviceRequest = serviceRequest(serviceRequestReference);
         if (amount.compareTo(serviceRequest.amount) != 0) {
             throw new Rejection(417, "The amount should be equal to serviceRequest balance");
         }
         if (serviceRequest.paid) {
             throw new Rejection(412, "The serviceRequest has already been paid");
-        }
-        if (!isHttpUrl(returnUrl)) {
-            throw new Rejection(422, "return-url is not a valid HTTP URL");
         }
         failUnfinishedCardPayments(serviceRequest);
         var payment = new CardPayment(serviceRequest, amount, returnUrl,
@@ -309,6 +311,7 @@ public class Payments {
             payment.authorised = true;
             return CardOutcome.AUTHORISED;
         }
+        payment.authorised = false;
         payment.status = FAILED;
         return DECLINED_CARDS.contains(number) ? CardOutcome.DECLINED : CardOutcome.ERROR;
     }
@@ -423,14 +426,21 @@ public class Payments {
         payment.put("payment_method", method);
         payment.put("case_reference", serviceRequest.caseReference);
         payment.put("account_number", accountNumber);
-        var future = CompletableFuture.runAsync(() -> deliver(serviceRequest, body.toString()), callbackThreads);
+        var sequence = serviceRequest.latestCallback.incrementAndGet();
+        var future = CompletableFuture.runAsync(() -> deliver(serviceRequest, sequence, body.toString()),
+            callbackThreads);
         pendingCallbacks.add(future);
         future.whenComplete((done, error) -> pendingCallbacks.remove(future));
     }
 
-    private void deliver(ServiceRequest serviceRequest, String body) {
+    private void deliver(ServiceRequest serviceRequest, long sequence, String body) {
         var delay = backoff;
         for (var attempt = 1; attempt <= CALLBACK_ATTEMPTS; attempt++) {
+            // A newer callback for the service request carries its newer status, so an older one is not tried again.
+            if (serviceRequest.latestCallback.get() != sequence) {
+                LOG.info("Payment callback for {} was superseded by a later one", serviceRequest.reference);
+                return;
+            }
             try {
                 var status = put(serviceRequest.callBackUrl, body);
                 if (status / 100 == 2) {
