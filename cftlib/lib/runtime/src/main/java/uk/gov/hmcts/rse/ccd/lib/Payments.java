@@ -2,19 +2,23 @@ package uk.gov.hmcts.rse.ccd.lib;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -24,13 +28,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriComponentsBuilder;
 import uk.gov.hmcts.rse.ccd.lib.controller.PaymentsOnly;
 import uk.gov.hmcts.rse.ccd.lib.controller.S2S;
 
 /**
  * The state behind the payments feature's stand-ins for the HMCTS payment service (ccpay-payment-app) and GOV.UK
- * Pay's hosted card pages: service requests, card and PBA payments against them, and the callback to the service
- * when one is paid.
+ * Pay's hosted card pages: service requests, card and PBA payments against them, and the callbacks to the service.
+ *
+ * <p>As in ccpay, a card payment's callback is sent each time its status is read, whatever the status, and a PBA
+ * payment's when it is made. Callbacks are delivered in the background, and retried with backoff when the service
+ * refuses or cannot be reached.
  *
  * <p>State is in memory, so it is gone when cftlib restarts.
  */
@@ -45,6 +53,9 @@ public class Payments {
 
     private static final Logger LOG = LoggerFactory.getLogger(Payments.class);
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final int CALLBACK_ATTEMPTS = 5;
+    private static final Duration CALLBACK_BACKOFF = Duration.ofMillis(500);
+    private static final BigDecimal MINIMUM_PAYMENT = new BigDecimal("0.01");
 
     // The mock cards GOV.UK Pay's documentation lists as successful, including its Mastercard 2-series card as the 15
     // digit 222100000000000, and the 16 digit 2221000000000009. Those that require 3DS there are treated as successful,
@@ -61,16 +72,11 @@ public class Payments {
     private static final Set<String> DECLINED_CARDS = Set.of("4000000000000002", "4000000000000069",
         "4000000000000127");
 
-    /**
-     * A PBA payment: the response to give, and the callback to make once it has been given.
-     */
-    public record PbaPayment(ObjectNode response, Runnable callback) {
-    }
-
     public enum CardOutcome {
         AUTHORISED,
         DECLINED,
-        ERROR
+        ERROR,
+        FINISHED
     }
 
     /**
@@ -95,28 +101,20 @@ public class Payments {
         final String caseReference;
         final String callBackUrl;
         final BigDecimal amount;
-        boolean paid;
+        volatile boolean paid;
 
-        ServiceRequest(String reference, JsonNode body) {
+        ServiceRequest(String reference, JsonNode body, BigDecimal amount) {
             this.reference = reference;
             this.ccdCaseNumber = body.path("ccd_case_number").asText();
             this.caseReference = body.path("case_reference").asText();
             this.callBackUrl = body.path("call_back_url").asText();
-            var total = BigDecimal.ZERO;
-            for (var fee : body.path("fees")) {
-                total = total.add(feeAmount(fee));
-            }
-            this.amount = total;
-        }
-
-        public String reference() {
-            return reference;
+            this.amount = amount;
         }
     }
 
     public static class CardPayment {
         final String internalReference = UUID.randomUUID().toString();
-        final String paymentReference = paymentReference();
+        final String paymentReference = newPaymentReference();
         final String externalReference = randomId(26);
         final ServiceRequest serviceRequest;
         final BigDecimal amount;
@@ -135,6 +133,18 @@ public class Payments {
 
         public String internalReference() {
             return internalReference;
+        }
+
+        public String paymentReference() {
+            return paymentReference;
+        }
+
+        public String externalReference() {
+            return externalReference;
+        }
+
+        public Instant created() {
+            return created;
         }
 
         public String status() {
@@ -156,17 +166,28 @@ public class Payments {
         }
     }
 
-    private final Map<String, ServiceRequest> serviceRequests = new ConcurrentHashMap<>();
-    private final Map<String, CardPayment> cardPayments = new ConcurrentHashMap<>();
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-    private final Supplier<String> serviceToken;
-
-    public Payments() {
-        this(Payments::s2sToken);
+    private record PbaRecord(String serviceRequestReference, ObjectNode response) {
     }
 
-    Payments(Supplier<String> serviceToken) {
+    private final Map<String, ServiceRequest> serviceRequests = new ConcurrentHashMap<>();
+    private final Map<String, CardPayment> cardPayments = new ConcurrentHashMap<>();
+    private final Map<String, PbaRecord> pbaPayments = new ConcurrentHashMap<>();
+    private final Set<CompletableFuture<Void>> pendingCallbacks = ConcurrentHashMap.newKeySet();
+    private final ExecutorService callbackThreads = Executors.newCachedThreadPool(runnable -> {
+        var thread = new Thread(runnable, "payment-callback");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final Supplier<String> serviceToken;
+    private final Duration backoff;
+
+    public Payments() {
+        this(Payments::s2sToken, CALLBACK_BACKOFF);
+    }
+
+    Payments(Supplier<String> serviceToken, Duration backoff) {
         this.serviceToken = serviceToken;
+        this.backoff = backoff;
     }
 
     /**
@@ -185,43 +206,59 @@ public class Payments {
                 throw new Rejection(422, field + " should not be blank");
             }
         }
-        if (!body.path("case_payment_request").isObject()) {
+        var casePaymentRequest = body.path("case_payment_request");
+        if (!casePaymentRequest.isObject()) {
             throw new Rejection(422, "case_payment_request must not be null");
         }
+        if (casePaymentRequest.path("action").asText("").isBlank()) {
+            throw new Rejection(422, "action should not be blank");
+        }
+        if (casePaymentRequest.path("responsible_party").asText("").isBlank()) {
+            throw new Rejection(422, "responsibleParty should not be blank");
+        }
+        var total = BigDecimal.ZERO;
+        var codes = new HashSet<String>();
+        for (var fee : body.path("fees")) {
+            total = total.add(feeAmount(fee));
+            if (!codes.add(fee.path("code").asText())) {
+                throw new Rejection(422, "Fee code cannot be duplicated");
+            }
+        }
         var reference = Instant.now().atZone(ZoneOffset.UTC).getYear() + "-" + uniqueMillis();
-        serviceRequests.put(reference, new ServiceRequest(reference, body));
+        serviceRequests.put(reference, new ServiceRequest(reference, body, money(total)));
         return reference;
     }
 
     /**
-     * POST /service-request/{ref}/card-payments. The amount must be the service request's, as ccpay requires.
+     * POST /service-request/{ref}/card-payments. The body is validated before the service request is looked up, as
+     * ccpay's request binding does, and the amount must be the service request's.
      */
     public synchronized CardPayment createCardPayment(String serviceRequestReference, JsonNode body) {
-        final var serviceRequest = serviceRequest(serviceRequestReference);
         final var amount = amount(body);
         if (body.path("currency").asText("").isBlank()) {
             throw new Rejection(422, "currency can't be Blank");
         }
-        var returnUrl = body.path("return-url").asText("");
-        if (returnUrl.isBlank()) {
-            throw new Rejection(422, "return-url can't be Blank");
-        }
-        if (!isHttpUrl(returnUrl)) {
-            throw new Rejection(422, "return-url is not a valid HTTP URL");
-        }
-        var requested = body.path("language").asText("");
+        final var requested = body.path("language").asText("");
         if (requested.isBlank()) {
             throw new Rejection(422, "language can't be Blank");
         }
-        final var language = "cy".equalsIgnoreCase(requested) ? "cy" : "en";
+        final var returnUrl = body.path("return-url").asText("");
+        if (returnUrl.isBlank()) {
+            throw new Rejection(422, "return-url can't be Blank");
+        }
+        final var serviceRequest = serviceRequest(serviceRequestReference);
         if (amount.compareTo(serviceRequest.amount) != 0) {
             throw new Rejection(417, "The amount should be equal to serviceRequest balance");
         }
         if (serviceRequest.paid) {
             throw new Rejection(412, "The serviceRequest has already been paid");
         }
+        if (!isHttpUrl(returnUrl)) {
+            throw new Rejection(422, "return-url is not a valid HTTP URL");
+        }
         failUnfinishedCardPayments(serviceRequest);
-        var payment = new CardPayment(serviceRequest, amount, returnUrl, language);
+        var payment = new CardPayment(serviceRequest, amount, returnUrl,
+            "cy".equalsIgnoreCase(requested) ? "cy" : "en");
         cardPayments.put(payment.internalReference, payment);
         return payment;
     }
@@ -235,10 +272,13 @@ public class Payments {
     }
 
     /**
-     * GET /card-payments/{internalReference}/status. ccpay maps GOV.UK Pay's failed, cancelled and error to Failed.
+     * GET /card-payments/{internalReference}/status. ccpay maps GOV.UK Pay's failed, cancelled and error to Failed,
+     * and, as it does on every read, sends the service the service request's status with this payment's details.
      */
     public synchronized ObjectNode cardPaymentStatus(String internalReference) {
         var payment = cardPayment(internalReference);
+        var serviceRequest = payment.serviceRequest;
+        sendCallback(serviceRequest, payment.paymentReference, payment.amount, "card", "");
         var status = JSON.createObjectNode();
         status.put("payment_reference", payment.paymentReference);
         status.put("external_reference", payment.externalReference);
@@ -249,9 +289,9 @@ public class Payments {
         status.put("method", "card");
         status.put("channel", "online");
         status.put("provider", "gov pay");
-        status.put("ccd_case_number", payment.serviceRequest.ccdCaseNumber);
-        status.put("case_reference", payment.serviceRequest.caseReference);
-        status.put("service_request_reference", payment.serviceRequest.reference);
+        status.put("ccd_case_number", serviceRequest.ccdCaseNumber);
+        status.put("case_reference", serviceRequest.caseReference);
+        status.put("service_request_reference", serviceRequest.reference);
         status.put("date_created", payment.created.toString());
         return status;
     }
@@ -262,7 +302,7 @@ public class Payments {
     public synchronized CardOutcome submitCard(String internalReference, String cardNumber) {
         var payment = cardPayment(internalReference);
         if (!INITIATED.equals(payment.status)) {
-            return CardOutcome.ERROR;
+            return CardOutcome.FINISHED;
         }
         var number = cardNumber == null ? "" : cardNumber.replaceAll("[\\s-]", "");
         if (AUTHORISED_CARDS.contains(number)) {
@@ -274,24 +314,20 @@ public class Payments {
     }
 
     /**
-     * Confirms a payment whose card was authorised, which pays the service request and calls the service back before
-     * the user is sent to it. A payment that was not authorised is left as it is.
+     * Confirms a payment whose card was authorised, which pays the service request. The service is told when it
+     * reads the payment's status. A payment that was not authorised is left as it is.
      */
-    public CardPayment confirm(String internalReference) {
-        CardPayment payment;
-        synchronized (this) {
-            payment = cardPayment(internalReference);
-            if (!payment.authorised || !INITIATED.equals(payment.status)) {
-                return payment;
-            }
-            if (payment.serviceRequest.paid) {
-                payment.status = FAILED;
-                return payment;
-            }
-            payment.status = SUCCESS;
-            payment.serviceRequest.paid = true;
+    public synchronized CardPayment confirm(String internalReference) {
+        var payment = cardPayment(internalReference);
+        if (!payment.authorised || !INITIATED.equals(payment.status)) {
+            return payment;
         }
-        callBack(payment.serviceRequest, payment.paymentReference, payment.amount, "card", "");
+        if (payment.serviceRequest.paid) {
+            payment.status = FAILED;
+            return payment;
+        }
+        payment.status = SUCCESS;
+        payment.serviceRequest.paid = true;
         return payment;
     }
 
@@ -304,17 +340,33 @@ public class Payments {
     }
 
     /**
-     * POST /service-request/{ref}/pba-payments. Every account has the funds, so the payment succeeds, and the
-     * callback follows once the caller has the response.
+     * POST /service-request/{ref}/pba-payments. Every account has the funds, so the payment succeeds, and the service
+     * is called back. As in ccpay, a repeat of an idempotency key gets the stored response, with no second payment
+     * or callback, whatever else the request says; another key for a service request that has a PBA payment, or the
+     * key of another service request's, is a conflict.
      */
-    public synchronized PbaPayment createPbaPayment(String serviceRequestReference, JsonNode body) {
-        final var serviceRequest = serviceRequest(serviceRequestReference);
+    public synchronized ObjectNode createPbaPayment(String serviceRequestReference, JsonNode body) {
         final var amount = amount(body);
-        for (var field : List.of("account_number", "customer_reference", "idempotency_key", "organisation_name")) {
+        if (!"GBP".equalsIgnoreCase(body.path("currency").asText(""))) {
+            throw new Rejection(422, body.path("currency").asText("").isBlank()
+                ? "currency can't be Blank" : "Invalid currency. Accepted value GBP");
+        }
+        for (var field : List.of("customer_reference", "account_number", "idempotency_key", "organisation_name")) {
             if (body.path(field).asText("").isBlank()) {
                 throw new Rejection(422, field + " can't be Blank");
             }
         }
+        final var key = body.path("idempotency_key").asText();
+        var current = pbaPayments.get(key);
+        var serviceRequestHasPayment = pbaPayments.values().stream()
+            .anyMatch(record -> record.serviceRequestReference().equals(serviceRequestReference));
+        if (current != null || serviceRequestHasPayment) {
+            if (current != null && current.serviceRequestReference().equals(serviceRequestReference)) {
+                return current.response().deepCopy();
+            }
+            throw new Rejection(409, "Payment already present with conflicting payment details");
+        }
+        final var serviceRequest = serviceRequest(serviceRequestReference);
         if (amount.compareTo(serviceRequest.amount) != 0) {
             throw new Rejection(417, "The amount should be equal to serviceRequest balance");
         }
@@ -323,58 +375,104 @@ public class Payments {
         }
         failUnfinishedCardPayments(serviceRequest);
         serviceRequest.paid = true;
-        var paymentReference = paymentReference();
+        var paymentReference = newPaymentReference();
         var accountNumber = body.path("account_number").asText();
         var response = JSON.createObjectNode();
         response.put("payment_reference", paymentReference);
         response.put("amount", amount);
-        response.put("currency", body.path("currency").asText("GBP"));
+        response.put("currency", "GBP");
         response.put("customer_reference", body.path("customer_reference").asText());
         response.put("account_number", accountNumber);
         response.put("organisation_name", body.path("organisation_name").asText());
         response.put("status", SUCCESS);
         response.put("date_created", Instant.now().toString());
-        return new PbaPayment(response,
-            () -> callBack(serviceRequest, paymentReference, amount, "payment by account", accountNumber));
+        pbaPayments.put(key, new PbaRecord(serviceRequestReference, response.deepCopy()));
+        sendCallback(serviceRequest, paymentReference, amount, "payment by account", accountNumber);
+        return response;
     }
 
     /**
-     * Calls the service back as ccpay-callback-function does: a PUT of the service request's status to the
-     * call_back_url the service gave, with a service token for payment_app. A failure is logged and not retried.
+     * Waits for the callbacks being delivered or retried, which tests use so that none outlives them.
      */
-    void callBack(ServiceRequest serviceRequest, String paymentReference, BigDecimal paymentAmount,
-                  String method, String accountNumber) {
+    public void awaitCallbacks(Duration timeout) {
+        try {
+            CompletableFuture.allOf(pendingCallbacks.toArray(new CompletableFuture[0]))
+                .get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            LOG.warn("Payment callbacks were still being delivered after {}", timeout);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Calls the service back as ccpay-callback-function does: a PUT of the service request's status, "Paid" or "Not
+     * paid" as it stands, to the call_back_url the service gave, with a service token for payment_app. It is delivered
+     * in the background, and tried again with backoff if the service refuses it or cannot be reached.
+     */
+    private void sendCallback(ServiceRequest serviceRequest, String paymentReference, BigDecimal paymentAmount,
+                              String method, String accountNumber) {
         var body = JSON.createObjectNode();
         body.put("service_request_reference", serviceRequest.reference);
         body.put("ccd_case_number", serviceRequest.ccdCaseNumber);
-        body.put("service_request_amount", serviceRequest.amount);
-        body.put("service_request_status", "Paid");
+        body.put("service_request_amount", paymentAmount);
+        body.put("service_request_status", serviceRequest.paid ? "Paid" : "Not paid");
         var payment = body.putObject("payment");
         payment.put("payment_amount", paymentAmount);
         payment.put("payment_reference", paymentReference);
         payment.put("payment_method", method);
         payment.put("case_reference", serviceRequest.caseReference);
         payment.put("account_number", accountNumber);
-        try {
-            var request = HttpRequest.newBuilder(URI.create(serviceRequest.callBackUrl))
-                .timeout(Duration.ofSeconds(10))
-                .header("Content-Type", "application/json")
-                .header("ServiceAuthorization", "Bearer " + serviceToken.get())
-                .PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)))
-                .build();
-            var response = http.send(request, HttpResponse.BodyHandlers.discarding());
-            if (response.statusCode() / 100 != 2) {
-                LOG.warn("Payment callback to {} for {} was answered {}", serviceRequest.callBackUrl,
-                    serviceRequest.reference, response.statusCode());
-            } else {
-                LOG.info("Payment callback to {} for {} delivered", serviceRequest.callBackUrl,
-                    serviceRequest.reference);
+        var future = CompletableFuture.runAsync(() -> deliver(serviceRequest, body.toString()), callbackThreads);
+        pendingCallbacks.add(future);
+        future.whenComplete((done, error) -> pendingCallbacks.remove(future));
+    }
+
+    private void deliver(ServiceRequest serviceRequest, String body) {
+        var delay = backoff;
+        for (var attempt = 1; attempt <= CALLBACK_ATTEMPTS; attempt++) {
+            try {
+                var status = put(serviceRequest.callBackUrl, body);
+                if (status / 100 == 2) {
+                    LOG.info("Payment callback to {} for {} delivered", serviceRequest.callBackUrl,
+                        serviceRequest.reference);
+                    return;
+                }
+                LOG.warn("Payment callback to {} for {} was answered {} (attempt {})", serviceRequest.callBackUrl,
+                    serviceRequest.reference, status, attempt);
+            } catch (IOException | IllegalArgumentException e) {
+                LOG.warn("Payment callback to {} for {} failed (attempt {}): {}", serviceRequest.callBackUrl,
+                    serviceRequest.reference, attempt, e.toString());
             }
-        } catch (IOException | IllegalArgumentException e) {
-            LOG.warn("Payment callback to {} for {} failed: {}", serviceRequest.callBackUrl, serviceRequest.reference,
-                e.toString());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            if (attempt < CALLBACK_ATTEMPTS) {
+                try {
+                    Thread.sleep(delay.toMillis());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                delay = delay.multipliedBy(2);
+            }
+        }
+        LOG.error("Payment callback to {} for {} was given up on", serviceRequest.callBackUrl,
+            serviceRequest.reference);
+    }
+
+    // HttpURLConnection rather than java.net.http, which refuses the hosts with underscores that Docker Compose
+    // service names have.
+    private int put(String url, String body) throws IOException {
+        var connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
+        try {
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(10000);
+            connection.setRequestMethod("PUT");
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("ServiceAuthorization", "Bearer " + serviceToken.get());
+            connection.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
+            return connection.getResponseCode();
+        } finally {
+            connection.disconnect();
         }
     }
 
@@ -393,7 +491,8 @@ public class Payments {
     }
 
     /**
-     * A fee must have a code, a version and a calculated amount of at most two decimal places, as ccpay requires.
+     * A fee must have a code, a version, a calculated amount of at most two decimal places and, if it has a volume,
+     * a positive one, as ccpay requires. ccpay does not require the amount to be positive.
      */
     private static BigDecimal feeAmount(JsonNode fee) {
         for (var field : List.of("code", "version")) {
@@ -401,19 +500,35 @@ public class Payments {
                 throw new Rejection(422, field + " should not be empty");
             }
         }
+        if (fee.hasNonNull("volume")) {
+            var volume = decimal(fee.get("volume"));
+            if (volume == null || volume.signum() <= 0 || volume.stripTrailingZeros().scale() > 0) {
+                throw new Rejection(422, "volume should be positive");
+            }
+        }
         var amount = decimal(fee.path("calculated_amount"));
-        if (amount == null || amount.scale() > 2 && amount.stripTrailingZeros().scale() > 2) {
+        if (amount == null || amount.stripTrailingZeros().scale() > 2) {
             throw new Rejection(422, "Fee calculated amount is required, with no more than 2 decimal places");
         }
-        return amount;
+        return money(amount);
     }
 
     private static BigDecimal amount(JsonNode body) {
         var amount = decimal(body.path("amount"));
-        if (amount == null || amount.compareTo(new BigDecimal("0.01")) < 0) {
+        if (amount == null) {
             throw new Rejection(422, "amount can't be Blank");
         }
-        return amount;
+        if (amount.compareTo(MINIMUM_PAYMENT) < 0) {
+            throw new Rejection(422, "amount must be greater than or equal to 0.01");
+        }
+        if (amount.stripTrailingZeros().scale() > 2) {
+            throw new Rejection(422, "Payment amount cannot have more than 2 decimal places");
+        }
+        return money(amount);
+    }
+
+    private static BigDecimal money(BigDecimal amount) {
+        return amount.setScale(2, java.math.RoundingMode.HALF_UP);
     }
 
     /**
@@ -433,11 +548,14 @@ public class Payments {
         return null;
     }
 
+    // What UriComponentsBuilder.fromHttpUrl accepts, as ccpay builds the return URL with it: unlike java.net.URI, it
+    // takes hosts with underscores.
     private static boolean isHttpUrl(String url) {
         try {
-            var uri = URI.create(url);
-            return uri.getHost() != null && ("http".equalsIgnoreCase(uri.getScheme())
-                || "https".equalsIgnoreCase(uri.getScheme()));
+            var components = UriComponentsBuilder.fromUriString(url).build();
+            var scheme = components.getScheme();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                && components.getHost() != null && !components.getHost().isBlank();
         } catch (IllegalArgumentException e) {
             return false;
         }
@@ -454,7 +572,7 @@ public class Payments {
         return lastMillis;
     }
 
-    private static String paymentReference() {
+    private static String newPaymentReference() {
         var digits = randomId(16);
         return "RC-" + digits.substring(0, 4) + "-" + digits.substring(4, 8) + "-" + digits.substring(8, 12)
             + "-" + digits.substring(12);

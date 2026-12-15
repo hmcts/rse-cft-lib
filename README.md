@@ -742,16 +742,23 @@ bootWithCCD {
 ```
 
 Point the service at it, as it would at ccpay, for example `PAYMENT_API_URL=http://localhost:8489/payments`.
-Whatever the service sends as `call_back_url` when it creates a service request is called when the request is paid,
-so it should be an address the cftlib JVM can reach, such as `http://localhost:<service port>/payment-update`.
+Whatever the service sends as `call_back_url` when it creates a service request is called back, so it should be an
+address the cftlib JVM can reach, such as `http://localhost:<service port>/payment-update`. Hosts with underscores,
+such as Docker Compose service names, work in `call_back_url` and `return-url`.
+
+Requests are checked as ccpay's DTOs check them, so a request ccpay refuses with a `422` is refused here: the body is
+validated before the service request is looked up (`404`), then the amount must match (`417`) and the service request
+must not be paid (`412`).
 
 | Endpoint | As ccpay |
 | -------- | -------- |
 | `GET /payments/health` | |
-| `POST /payments/service-request` | Creates a service request, `201` with `service_request_reference` (`YYYY-<13 digits>`). It needs the fields ccpay requires: a 16 digit `ccd_case_number`, `fees`, `case_payment_request`, `case_reference`, `call_back_url` and `hmcts_org_id`, else `422`. Its amount is the sum of the fees' `calculated_amount` |
-| `POST /payments/service-request/{ref}/card-payments` | Starts a card payment: `201` with `payment_reference` (`RC-NNNN-NNNN-NNNN-NNNN`), `external_reference`, `status` `Initiated`, `date_created` and a `next_url` on the hosted pages. `amount` must be the service request's (`417`), and a paid service request is refused (`412`). A new payment fails the service request's earlier unfinished ones |
-| `POST /payments/service-request/{ref}/pba-payments` | Pays by account: `201` with `status` `Success`, and the callback follows a moment after the response. It needs `amount`, `account_number`, `customer_reference`, `idempotency_key` and `organisation_name`. Every account has the funds |
-| `GET /payments/card-payments/{internalReference}/status` | The payment's `status`: `Initiated`, `Success`, or `Failed`, which is what ccpay makes of GOV.UK Pay's failed, cancelled and error. The internal reference is in the hosted pages' return, below |
+| `POST /payments/service-request` | Creates a service request, `201` with `service_request_reference` (`YYYY-<13 digits>`). It needs a 16 digit `ccd_case_number`, `fees` (each with a `code` that is not repeated, a `version`, a `calculated_amount` of at most two decimal places and, if given, a positive `volume`), a `case_payment_request` with `action` and `responsible_party`, `case_reference`, `call_back_url` and `hmcts_org_id`. Its amount is the sum of the fees' `calculated_amount`; as in ccpay, a fee need not be positive, but a service request that totals under 0.01 cannot be paid |
+| `POST /payments/service-request/{ref}/card-payments` | Starts a card payment: `201` with `payment_reference` (`RC-NNNN-NNNN-NNNN-NNNN`), `external_reference`, `status` `Initiated`, `date_created` and a `next_url` on the hosted pages. It needs `amount`, `currency`, `language` and an http or https `return-url`. A new payment fails the service request's earlier unfinished ones |
+| `POST /payments/service-request/{ref}/pba-payments` | Pays by account: `201` with `status` `Success`, and the callback is sent. It needs `amount`, `currency` (`GBP`), `account_number`, `customer_reference`, `idempotency_key` and `organisation_name`. Every account has the funds. A repeat of an `idempotency_key` gets the stored `201` and no second callback, whatever else the repeat says, as in ccpay; another key for a service request that already has a PBA payment, or the key of another service request's payment, is a `409`. ccpay also answers failed PBA payments (insufficient funds, an account on hold or deleted: `402`, `412`, `410`), which are not simulated |
+| `GET /payments/card-payments/{internalReference}/status` | The payment's `status`: `Initiated`, `Success`, or `Failed`, which is what ccpay makes of GOV.UK Pay's failed, cancelled and error. Each read also sends the callback, below. The internal reference is in the hosted pages' return, below |
+
+Amounts are returned and sent with two decimal places, as ccpay stores them.
 
 The user pays at `next_url` (`/payment-web/card-payment/{internalReference}`), which looks as GOV.UK Pay's pages do,
 with the vendored govuk-frontend stylesheet and no fonts or crest. These cards are accepted, as in GOV.UK Pay's sandbox:
@@ -762,15 +769,19 @@ with the vendored govuk-frontend stylesheet and no fonts or crest. These cards a
 | `4000000000000002`, `4000000000000069`, `4000000000000127` | Declined |
 | Any other number, such as `4000000000000119` | A technical problem |
 
-Declined, a technical problem and cancelling (the "Cancel payment" link) leave the payment `Failed` and take the user
-back to the service with no callback. Confirming makes it `Success`. Every route back to the service is
-`<return-url>/<internalReference>/confirmation?language=en` (`cy` for Welsh, joined with `&` if the URL has a query), as ccpay builds it, where `return-url` is the one the service gave when starting the card
-payment, and the service reads the payment's status by that internal reference. Everything the user types or the
-service sent that a page echoes is HTML-escaped.
+Declined, a technical problem and cancelling (the "Cancel payment" link) leave the payment `Failed`; confirming makes it
+`Success` and pays the service request. Either way the user goes back to the service at
+`<return-url>/<internalReference>/confirmation?language=en` (`cy` for Welsh, joined with `&` if the URL has a query), as
+ccpay builds it, and the service reads the payment's status by that internal reference. A form or confirmation
+submitted again once the payment has finished sends the user back to the service the same way. Everything the user
+types or the service sent that a page echoes is HTML-escaped.
 
-When a service request is paid, by card on confirmation (before the user is sent back) or by PBA, the service is
-called as ccpay-callback-function does it: a `PUT` to its `call_back_url`, with a `ServiceAuthorization` of a token for
-`payment_app` from the S2S simulator, and a body of
+The service is called back as ccpay does it, by `ccpay-callback-function`: a `PUT` to its `call_back_url`, with a
+`ServiceAuthorization` of a token for `payment_app` from the S2S simulator. A card payment's callback is sent each time
+its status is read, whatever the status, so it reaches the service after the user is back, and `service_request_status`
+is `Paid` once the service request is paid and `Not paid` otherwise, for an initiated, declined, failed or cancelled
+payment. A PBA payment's callback is sent when it is made. Callbacks are delivered in the background, and tried up to
+five times with backoff if the service refuses them or cannot be reached. The body is
 
 ```json
 {
@@ -788,9 +799,15 @@ called as ccpay-callback-function does it: a `PUT` to its `call_back_url`, with 
 }
 ```
 
-`payment_method` is `payment by account` for PBA, with the `account_number`. A callback that is refused or fails is
-logged and not retried. If the browser reaches the runtime by another address than the service does, set
-`RSE_LIB_PAYMENTS_WEB_URL` to the one the browser uses and `next_url` is built on it.
+`payment_method` is `payment by account` for PBA, with the `account_number`.
+
+If the browser reaches the runtime by another address than the service does, set `RSE_LIB_PAYMENTS_WEB_URL` to the one
+the browser uses and `next_url` is built on it. It must be a scheme, host and port only: the hosted pages' own links
+start at the root, so a proxy that serves the runtime under a path prefix is not supported.
+
+Manage Case's Service Request tab and Pay by account call the payment service through XUI's `SERVICES_PAYMENTS_URL`,
+which cftlib still points at AAT's payment-api. The stand-in serves what a service calls, not the reads and
+account payments that XUI makes, so with `payments` only a service's own payments reach it.
 
 #### Hearings and the HMI stand-in
 

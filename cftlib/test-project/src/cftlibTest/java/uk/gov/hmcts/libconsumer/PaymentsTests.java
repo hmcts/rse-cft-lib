@@ -3,6 +3,7 @@ package uk.gov.hmcts.libconsumer;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.startsWith;
 
 import com.google.gson.Gson;
@@ -73,7 +74,8 @@ class PaymentsTests extends CftlibTest {
         var serviceRequest = gson.fromJson(created.body(), JsonObject.class).get("service_request_reference")
             .getAsString();
 
-        var card = send("POST", "/payments/service-request/" + serviceRequest + "/card-payments",
+            "{\"amount\": 25.00, \"currency\": \"GBP\", \"language\": \"en\", "
+                + "\"return-url\": \"http://x.example/pay\"}");
             "{\"amount\": 25.00, \"currency\": \"GBP\", \"language\": \"en\", \"return-url\": \"http://x.example/pay\"}");
         var nextUrl = gson.fromJson(card.body(), JsonObject.class).get("next_url").getAsString();
         assertThat(nextUrl, startsWith(RUNTIME + "/payment-web/card-payment/"));
@@ -84,7 +86,14 @@ class PaymentsTests extends CftlibTest {
         var confirmed = post(nextUrl + "/confirm", "");
 
         assertThat(confirmed.statusCode(), equalTo(303));
+        // As in ccpay, the service is called back when the payment's status is read.
+        var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+        var status = http.send(HttpRequest.newBuilder(
+            URI.create(RUNTIME + "/payments/card-payments/" + internalReference + "/status")).build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertThat(gson.fromJson(status.body(), JsonObject.class).get("status").getAsString(), equalTo("Success"));
         var callback = callbacks.poll(10, TimeUnit.SECONDS);
+        assertThat("the callback the service was sent", callback, notNullValue());
         assertThat(callback.get("service_request_reference").getAsString(), equalTo(serviceRequest));
         assertThat(callback.get("service_request_status").getAsString(), equalTo("Paid"));
     }

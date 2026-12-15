@@ -53,6 +53,18 @@ public enum Feature {
     }
 
     /**
+     * Why the feature needs local auth, for the message that refuses it with AAT auth.
+     */
+    public String localAuthReason() {
+        return switch (this) {
+            case refData -> "it serves the reference data that ExUI reads from AAT otherwise";
+            case payments -> "it calls services back with a service token from the S2S simulator, "
+                + "which AAT auth does not run";
+            default -> "it needs the local simulators";
+        };
+    }
+
+    /**
      * The features named, with the features they need.
      */
     public static Set<Feature> resolve(Iterable<String> names) {

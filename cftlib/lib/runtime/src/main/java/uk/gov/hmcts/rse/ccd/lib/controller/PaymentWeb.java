@@ -21,7 +21,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import uk.gov.hmcts.rse.ccd.lib.PaymentPages;
 import uk.gov.hmcts.rse.ccd.lib.Payments;
 
@@ -94,18 +93,19 @@ public class PaymentWeb {
                 case DECLINED -> html(PaymentPages.page("There was a problem with your payment", "declined", values));
                 case ERROR -> html(PaymentPages.page("We’re experiencing technical problems",
                     "technical-problems", values));
+                case FINISHED -> redirect(payment);
             };
         });
     }
 
     @PostMapping("/card-payment/{reference}/confirm")
-    public Mono<ResponseEntity<String>> confirm(@PathVariable("reference") String reference) {
-        // The service is called back before the user is sent to it, which blocks, so not on the event loop.
-        return Mono.fromCallable(() -> payments.confirm(reference)).subscribeOn(Schedulers.boundedElastic())
-            .map(payment -> Payments.SUCCESS.equals(payment.status())
-                ? redirect(payment)
-                : ResponseEntity.status(HttpStatus.SEE_OTHER)
-                    .location(URI.create(PATH + "/card-payment/" + reference)).<String>build());
+    public ResponseEntity<String> confirm(@PathVariable("reference") String reference) {
+        var payment = payments.confirm(reference);
+        if (!Payments.SUCCESS.equals(payment.status())) {
+            return ResponseEntity.status(HttpStatus.SEE_OTHER)
+                .location(URI.create(PATH + "/card-payment/" + reference)).build();
+        }
+        return redirect(payment);
     }
 
     @GetMapping(value = "/card-payment/{reference}/cancel", produces = HTML)

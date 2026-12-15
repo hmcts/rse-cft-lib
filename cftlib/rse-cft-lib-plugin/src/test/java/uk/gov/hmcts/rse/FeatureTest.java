@@ -54,7 +54,9 @@ public class FeatureTest {
 
         assertThatThrownBy(task::checkFeaturesSupportAuthMode)
             .isInstanceOf(InvalidUserDataException.class)
-            .hasMessageContaining("The refData feature needs authMode = AuthMode.Local");
+            .hasMessageContaining("The refData feature needs authMode = AuthMode.Local")
+            .hasMessageContaining("reference data that ExUI reads")
+            .hasMessageNotContaining("S2S simulator");
 
         task.authMode = AuthMode.Local;
         task.checkFeaturesSupportAuthMode();
@@ -69,7 +71,9 @@ public class FeatureTest {
 
         assertThatThrownBy(task::checkFeaturesSupportAuthMode)
             .isInstanceOf(InvalidUserDataException.class)
-            .hasMessageContaining("The payments feature needs authMode = AuthMode.Local");
+            .hasMessageContaining("The payments feature needs authMode = AuthMode.Local")
+            .hasMessageContaining("service token from the S2S simulator")
+            .hasMessageNotContaining("reference data");
 
         task.authMode = AuthMode.Local;
         task.checkFeaturesSupportAuthMode();

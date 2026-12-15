@@ -1,6 +1,5 @@
 package uk.gov.hmcts.rse.ccd.lib.controller;
 
-import java.time.Duration;
 import java.util.Map;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,8 +16,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import uk.gov.hmcts.rse.ccd.lib.Payments;
 
 /**
@@ -33,9 +30,6 @@ import uk.gov.hmcts.rse.ccd.lib.Payments;
 public class PaymentApi {
 
     public static final String PATH = "/payments";
-
-    // The PBA callback follows the response by this long, so the service has the payment it asked for by then.
-    private static final Duration PBA_CALLBACK_DELAY = Duration.ofMillis(300);
 
     private final Payments payments;
 
@@ -60,14 +54,13 @@ public class PaymentApi {
         ServerWebExchange exchange, @PathVariable("serviceRequestReference") String serviceRequestReference,
         @RequestBody JsonNode body) {
         var payment = payments.createCardPayment(serviceRequestReference, body);
-        var status = payments.cardPaymentStatus(payment.internalReference());
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
-            "payment_reference", status.get("payment_reference").asText(),
-            "external_reference", status.get("external_reference").asText(),
+            "payment_reference", payment.paymentReference(),
+            "external_reference", payment.externalReference(),
             "status", payment.status(),
             "next_url", PaymentWeb.webBase(exchange) + PaymentWeb.PATH + "/card-payment/"
                 + payment.internalReference(),
-            "date_created", status.get("date_created").asText()));
+            "date_created", payment.created().toString()));
     }
 
     @GetMapping(value = "/card-payments/{internalReference}/status", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -77,12 +70,9 @@ public class PaymentApi {
 
     @PostMapping(value = "/service-request/{serviceRequestReference}/pba-payments",
         produces = MediaType.APPLICATION_JSON_VALUE)
-    public Mono<ResponseEntity<ObjectNode>> createPbaPayment(
+    public ResponseEntity<ObjectNode> createPbaPayment(
         @PathVariable("serviceRequestReference") String serviceRequestReference, @RequestBody JsonNode body) {
-        var payment = payments.createPbaPayment(serviceRequestReference, body);
-        Mono.delay(PBA_CALLBACK_DELAY).publishOn(Schedulers.boundedElastic())
-            .subscribe(tick -> payment.callback().run());
-        return Mono.just(ResponseEntity.status(HttpStatus.CREATED).body(payment.response()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(payments.createPbaPayment(serviceRequestReference, body));
     }
 
     @ExceptionHandler(Payments.Rejection.class)
