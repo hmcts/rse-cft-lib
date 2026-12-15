@@ -104,8 +104,7 @@ public class Payments {
             this.callBackUrl = body.path("call_back_url").asText();
             var total = BigDecimal.ZERO;
             for (var fee : body.path("fees")) {
-                var feeAmount = decimal(fee.path("calculated_amount"));
-                total = total.add(feeAmount == null ? BigDecimal.ZERO : feeAmount);
+                total = total.add(feeAmount(fee));
             }
             this.amount = total;
         }
@@ -124,8 +123,8 @@ public class Payments {
         final String returnUrl;
         final String language;
         final Instant created = Instant.now();
-        String status = INITIATED;
-        boolean authorised;
+        volatile String status = INITIATED;
+        volatile boolean authorised;
 
         CardPayment(ServiceRequest serviceRequest, BigDecimal amount, String returnUrl, String language) {
             this.language = language;
@@ -152,7 +151,8 @@ public class Payments {
          * ccpay also adds a hash for return URLs containing "paymentoutcome", which is not simulated.
          */
         public String returnTo() {
-            return returnUrl + "/" + internalReference + "/confirmation?language=" + language;
+            var confirmation = returnUrl + "/" + internalReference + "/confirmation";
+            return confirmation + (confirmation.contains("?") ? "&" : "?") + "language=" + language;
         }
     }
 
@@ -199,6 +199,9 @@ public class Payments {
     public synchronized CardPayment createCardPayment(String serviceRequestReference, JsonNode body) {
         final var serviceRequest = serviceRequest(serviceRequestReference);
         final var amount = amount(body);
+        if (body.path("currency").asText("").isBlank()) {
+            throw new Rejection(422, "currency can't be Blank");
+        }
         var returnUrl = body.path("return-url").asText("");
         if (returnUrl.isBlank()) {
             throw new Rejection(422, "return-url can't be Blank");
@@ -312,11 +315,11 @@ public class Payments {
                 throw new Rejection(422, field + " can't be Blank");
             }
         }
-        if (serviceRequest.paid) {
-            throw new Rejection(412, "The serviceRequest has already been paid");
-        }
         if (amount.compareTo(serviceRequest.amount) != 0) {
             throw new Rejection(417, "The amount should be equal to serviceRequest balance");
+        }
+        if (serviceRequest.paid) {
+            throw new Rejection(412, "The serviceRequest has already been paid");
         }
         failUnfinishedCardPayments(serviceRequest);
         serviceRequest.paid = true;
@@ -387,6 +390,22 @@ public class Payments {
             throw new Rejection(404, "Order reference doesn't exist");
         }
         return serviceRequest;
+    }
+
+    /**
+     * A fee must have a code, a version and a calculated amount of at most two decimal places, as ccpay requires.
+     */
+    private static BigDecimal feeAmount(JsonNode fee) {
+        for (var field : List.of("code", "version")) {
+            if (fee.path(field).asText("").isEmpty()) {
+                throw new Rejection(422, field + " should not be empty");
+            }
+        }
+        var amount = decimal(fee.path("calculated_amount"));
+        if (amount == null || amount.scale() > 2 && amount.stripTrailingZeros().scale() > 2) {
+            throw new Rejection(422, "Fee calculated amount is required, with no more than 2 decimal places");
+        }
+        return amount;
     }
 
     private static BigDecimal amount(JsonNode body) {

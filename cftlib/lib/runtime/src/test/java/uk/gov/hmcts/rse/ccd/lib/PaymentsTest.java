@@ -253,7 +253,7 @@ class PaymentsTest {
 
         var cancelled = get(nextUrl + "/cancel");
         assertThat(cancelled.body()).doesNotContain("b='x'")
-            .contains("a=1&amp;b=&#39;x&#39;/" + internalReference + "/confirmation?language=en");
+            .contains("a=1&amp;b=&#39;x&#39;/" + internalReference + "/confirmation&amp;language=en");
     }
 
     @Test
@@ -352,6 +352,63 @@ class PaymentsTest {
         assertThat(confirming.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(303);
         assertThat(callbacks.poll(1, TimeUnit.SECONDS)).isNotNull();
         assertThat(status(internalReference)).isEqualTo("Success");
+    }
+
+    @Test
+    void checksThePbaAmountBeforeWhetherTheServiceRequestIsPaid() throws Exception {
+        var serviceRequest = createServiceRequest("100.00");
+        var pba = "{\"amount\": %s, \"customer_reference\": \"r\", \"account_number\": \"PBA1\", "
+            + "\"idempotency_key\": \"k\", \"organisation_name\": \"Org\"}";
+        assertThat(post(base + "/payments/service-request/" + serviceRequest + "/pba-payments",
+            pba.formatted("100.00")).statusCode()).isEqualTo(201);
+
+        assertThat(post(base + "/payments/service-request/" + serviceRequest + "/pba-payments",
+            pba.formatted("99.00")).statusCode()).isEqualTo(417);
+        assertThat(post(base + "/payments/service-request/" + serviceRequest + "/pba-payments",
+            pba.formatted("100.00")).statusCode()).isEqualTo(412);
+    }
+
+    @Test
+    void refusesAFeeWithoutANumericCalculatedAmount() throws Exception {
+        var request = """
+            {"call_back_url": "http://localhost:1/payment-update", "case_reference": "case-ref",
+             "ccd_case_number": "1234567890123456", "hmcts_org_id": "ABC1",
+             "case_payment_request": {"action": "payment", "responsible_party": "Pat Smith"},
+             "fees": [%s]}""";
+
+        assertThat(post(base + "/payments/service-request",
+            request.formatted("{\"code\": \"F\", \"version\": \"1\", \"volume\": 1}")).statusCode()).isEqualTo(422);
+        assertThat(post(base + "/payments/service-request", request.formatted(
+            "{\"code\": \"F\", \"version\": \"1\", \"calculated_amount\": \"abc\"}")).statusCode()).isEqualTo(422);
+        assertThat(post(base + "/payments/service-request", request.formatted(
+            "{\"code\": \"F\", \"version\": \"1\", \"calculated_amount\": 1.234}")).statusCode()).isEqualTo(422);
+        assertThat(post(base + "/payments/service-request", request.formatted(
+            "{\"code\": \"\", \"version\": \"1\", \"calculated_amount\": 1}")).statusCode()).isEqualTo(422);
+    }
+
+    @Test
+    void addsTheLanguageToAReturnUrlThatHasAQuery() throws Exception {
+        var nextUrl = nextUrl(createCardPayment(createServiceRequest("100.00"), "100.00",
+            "http://return.example/pay?a=1"));
+        var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+
+        assertThat(get(nextUrl + "/cancel").body()).contains(
+            "href=\"http://return.example/pay?a=1/" + internalReference + "/confirmation&amp;language=en\"");
+    }
+
+    @Test
+    void requiresTheCardPaymentFieldsCcpayDoes() throws Exception {
+        var serviceRequest = createServiceRequest("100.00");
+        var url = base + "/payments/service-request/" + serviceRequest + "/card-payments";
+
+        var missingCurrency = post(url,
+            "{\"amount\": 100.00, \"language\": \"en\", \"return-url\": \"http://r.example\"}");
+        assertThat(missingCurrency.statusCode()).isEqualTo(422);
+        assertThat(missingCurrency.body()).contains("currency can't be Blank");
+        assertThat(post(url, "{\"currency\": \"GBP\", \"language\": \"en\", \"return-url\": \"http://r.example\"}")
+            .statusCode()).isEqualTo(422);
+        assertThat(post(url, "{\"amount\": 100.00, \"currency\": \"GBP\", \"language\": \"en\"}").statusCode())
+            .isEqualTo(422);
     }
 
     private String createServiceRequest(String amount) throws Exception {
