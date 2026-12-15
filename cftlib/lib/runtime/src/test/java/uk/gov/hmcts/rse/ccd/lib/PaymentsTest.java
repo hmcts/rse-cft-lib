@@ -9,6 +9,7 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -30,6 +31,7 @@ import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter;
 import org.springframework.web.reactive.config.EnableWebFlux;
 import org.springframework.web.server.adapter.WebHttpHandlerBuilder;
 import reactor.netty.DisposableServer;
+import reactor.netty.resources.LoopResources;
 import uk.gov.hmcts.rse.ccd.lib.controller.PaymentApi;
 import uk.gov.hmcts.rse.ccd.lib.controller.PaymentWeb;
 
@@ -53,6 +55,7 @@ class PaymentsTest {
     private AnnotationConfigApplicationContext context;
     private DisposableServer runtime;
     private HttpServer service;
+    private volatile long callbackDelayMillis;
     private String base;
 
     @BeforeEach
@@ -64,6 +67,7 @@ class PaymentsTest {
         context.getBeanFactory().registerSingleton("paymentWeb", new PaymentWeb(payments));
         context.refresh();
         runtime = reactor.netty.http.server.HttpServer.create().port(0)
+            .runOn(LoopResources.create("payments-test", 1, true))
             .handle(new ReactorHttpHandlerAdapter(WebHttpHandlerBuilder.applicationContext(context).build()))
             .bindNow();
         base = "http://localhost:" + runtime.port();
@@ -71,6 +75,11 @@ class PaymentsTest {
         service = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         service.createContext("/payment-update", exchange -> {
             var body = JSON.readTree(exchange.getRequestBody().readAllBytes());
+            try {
+                Thread.sleep(callbackDelayMillis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
             callbacks.add(new Callback(exchange.getRequestMethod(),
                 exchange.getRequestHeaders().getFirst("ServiceAuthorization"), body));
             exchange.sendResponseHeaders(200, -1);
@@ -97,7 +106,7 @@ class PaymentsTest {
         assertThat(created.get("payment_reference").asText()).matches("RC-\\d{4}-\\d{4}-\\d{4}-\\d{4}");
         var nextUrl = created.get("next_url").asText();
         assertThat(nextUrl).startsWith(base + "/payment-web/card-payment/");
-        var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+        final var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
 
         var page = get(nextUrl);
         assertThat(page.statusCode()).isEqualTo(200);
@@ -115,7 +124,7 @@ class PaymentsTest {
         var confirmed = post(nextUrl + "/confirm", Map.of());
         assertThat(confirmed.statusCode()).isEqualTo(303);
         assertThat(confirmed.headers().firstValue("Location"))
-            .hasValue("http://return.example/pay/" + internalReference + "/confirmation");
+            .hasValue("http://return.example/pay/" + internalReference + "/confirmation?language=en");
         assertThat(status(internalReference)).isEqualTo("Success");
 
         var callback = callbacks.poll(5, TimeUnit.SECONDS);
@@ -142,12 +151,12 @@ class PaymentsTest {
     @Test
     void declinedCardFailsThePaymentWithoutACallback() throws Exception {
         var nextUrl = nextUrl(createCardPayment(createServiceRequest("100.00"), "100.00"));
-        var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+        final var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
 
         var declined = submitCard(nextUrl, "4000000000000002", "Pat Smith");
 
         assertThat(declined.body()).contains("Your payment has been declined")
-            .contains("href=\"http://return.example/pay/" + internalReference + "/confirmation\"");
+            .contains("href=\"http://return.example/pay/" + internalReference + "/confirmation?language=en\"");
         assertThat(status(internalReference)).isEqualTo("Failed");
         assertThat(post(nextUrl + "/confirm", Map.of()).headers().firstValue("Location"))
             .hasValueSatisfying(location -> assertThat(location).doesNotContain("confirmation"));
@@ -157,7 +166,7 @@ class PaymentsTest {
     @Test
     void technicalErrorFailsThePaymentWithoutACallback() throws Exception {
         var nextUrl = nextUrl(createCardPayment(createServiceRequest("100.00"), "100.00"));
-        var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+        final var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
 
         var error = submitCard(nextUrl, "4000000000000119", "Pat Smith");
 
@@ -169,13 +178,13 @@ class PaymentsTest {
     @Test
     void cancellingFailsThePaymentWithoutACallback() throws Exception {
         var nextUrl = nextUrl(createCardPayment(createServiceRequest("100.00"), "100.00"));
-        var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+        final var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
         submitCard(nextUrl, "4242424242424242", "Pat Smith");
 
         var cancelled = get(nextUrl + "/cancel");
 
         assertThat(cancelled.body()).contains("Your payment has been cancelled")
-            .contains("href=\"http://return.example/pay/" + internalReference + "/confirmation\"");
+            .contains("href=\"http://return.example/pay/" + internalReference + "/confirmation?language=en\"");
         assertThat(status(internalReference)).isEqualTo("Failed");
         post(nextUrl + "/confirm", Map.of());
         assertThat(status(internalReference)).isEqualTo("Failed");
@@ -236,15 +245,113 @@ class PaymentsTest {
     @Test
     void escapesWhatTheUserTypedAndWhatTheServiceSent() throws Exception {
         var nextUrl = nextUrl(createCardPayment(createServiceRequest("100.00"), "100.00",
-            "http://return.example/\"><script>alert(1)</script>"));
-        var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+            "http://return.example/pay?a=1&b='x'"));
+        final var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
 
         var review = submitCard(nextUrl, "4242424242424242", "<script>alert('x')</script>");
         assertThat(review.body()).doesNotContain("<script>alert").contains("&lt;script&gt;alert(&#39;x&#39;)");
 
         var cancelled = get(nextUrl + "/cancel");
-        assertThat(cancelled.body()).doesNotContain("<script>alert(1)")
-            .contains("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;/" + internalReference + "/confirmation");
+        assertThat(cancelled.body()).doesNotContain("b='x'")
+            .contains("a=1&amp;b=&#39;x&#39;/" + internalReference + "/confirmation?language=en");
+    }
+
+    @Test
+    void returnsTheUserWithTheLanguageAsCcpayDoes() throws Exception {
+        var serviceRequest = createServiceRequest("100.00");
+        var welsh = post(base + "/payments/service-request/" + serviceRequest + "/card-payments",
+            "{\"amount\": 100.00, \"currency\": \"GBP\", \"language\": \"CY\", \"return-url\": \"https://x.example/a\"}");
+        var nextUrl = nextUrl(welsh);
+        final var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+
+        assertThat(get(nextUrl + "/cancel").body())
+            .contains("href=\"https://x.example/a/" + internalReference + "/confirmation?language=cy\"");
+        assertThat(post(base + "/payments/service-request/" + serviceRequest + "/card-payments",
+            "{\"amount\": 100.00, \"currency\": \"GBP\", \"return-url\": \"https://x.example/a\"}").statusCode())
+            .isEqualTo(422);
+    }
+
+    @Test
+    void refusesAMalformedReturnUrlWhenThePaymentIsCreated() throws Exception {
+        var serviceRequest = createServiceRequest("100.00");
+
+        assertThat(createCardPayment(serviceRequest, "100.00", "not a url").statusCode()).isEqualTo(422);
+        assertThat(createCardPayment(serviceRequest, "100.00", "ftp://x.example/a").statusCode()).isEqualTo(422);
+    }
+
+    @Test
+    void acceptsAmountsAsNumericStringsAsCcpayDoes() throws Exception {
+        var created = post(base + "/payments/service-request", """
+            {"call_back_url": "http://localhost:%d/payment-update", "case_reference": "case-ref",
+             "ccd_case_number": "1234567890123456", "hmcts_org_id": "ABC1",
+             "case_payment_request": {"action": "payment", "responsible_party": "Pat Smith"},
+             "fees": [{"code": "FEE0001", "version": "1", "calculated_amount": "25.00", "volume": 1}]}"""
+            .formatted(service.getAddress().getPort()));
+        var serviceRequest = JSON.readTree(created.body()).get("service_request_reference").asText();
+
+        var card = post(base + "/payments/service-request/" + serviceRequest + "/card-payments",
+            "{\"amount\": \"25.00\", \"currency\": \"GBP\", \"language\": \"en\", \"return-url\": \"http://r.example\"}");
+
+        assertThat(card.statusCode()).isEqualTo(201);
+        var pba = post(base + "/payments/service-request/" + serviceRequest + "/pba-payments",
+            "{\"amount\": \"25.00\", \"customer_reference\": \"r\", \"account_number\": \"PBA1\", "
+                + "\"idempotency_key\": \"k\", \"organisation_name\": \"Org\"}");
+        assertThat(pba.statusCode()).isEqualTo(201);
+        assertThat(callbacks.poll(5, TimeUnit.SECONDS).body().get("service_request_amount").decimalValue())
+            .isEqualByComparingTo("25.00");
+    }
+
+    @Test
+    void pbaPaymentFailsACardPaymentInProgressAndIsNotPaidTwice() throws Exception {
+        var serviceRequest = createServiceRequest("100.00");
+        var nextUrl = nextUrl(createCardPayment(serviceRequest, "100.00"));
+        final var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+        submitCard(nextUrl, "4242424242424242", "Pat Smith");
+
+        assertThat(post(base + "/payments/service-request/" + serviceRequest + "/pba-payments",
+            "{\"amount\": 100.00, \"customer_reference\": \"r\", \"account_number\": \"PBA1\", "
+                + "\"idempotency_key\": \"k\", \"organisation_name\": \"Org\"}").statusCode()).isEqualTo(201);
+        assertThat(callbacks.poll(5, TimeUnit.SECONDS)).isNotNull();
+        assertThat(status(internalReference)).isEqualTo("Failed");
+
+        post(nextUrl + "/confirm", Map.of());
+
+        assertThat(status(internalReference)).isEqualTo("Failed");
+        assertThat(callbacks.poll(500, TimeUnit.MILLISECONDS)).isNull();
+    }
+
+    @Test
+    void acceptsTheDocumentedMastercardTwoSeriesCards() throws Exception {
+        for (var card : new String[] {"222100000000000", "2221000000000009"}) {
+            var nextUrl = nextUrl(createCardPayment(createServiceRequest("100.00"), "100.00"));
+            assertThat(submitCard(nextUrl, card, "Pat Smith").body()).contains("Confirm your payment");
+        }
+    }
+
+    @Test
+    void slowCallbackDoesNotStallOtherRequests() throws Exception {
+        var nextUrl = nextUrl(createCardPayment(createServiceRequest("100.00"), "100.00"));
+        final var internalReference = nextUrl.substring(nextUrl.lastIndexOf('/') + 1);
+        submitCard(nextUrl, "4242424242424242", "Pat Smith");
+        callbackDelayMillis = 2000;
+
+        final var confirming = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return post(nextUrl + "/confirm", Map.of());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Thread.sleep(500);
+        var started = System.nanoTime();
+        var polled = get(base + "/payments/health");
+        var elapsed = Duration.ofNanos(System.nanoTime() - started);
+
+        assertThat(polled.statusCode()).isEqualTo(200);
+        assertThat(elapsed).isLessThan(Duration.ofMillis(1000));
+        assertThat(confirming.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(303);
+        assertThat(callbacks.poll(1, TimeUnit.SECONDS)).isNotNull();
+        assertThat(status(internalReference)).isEqualTo("Success");
     }
 
     private String createServiceRequest(String amount) throws Exception {

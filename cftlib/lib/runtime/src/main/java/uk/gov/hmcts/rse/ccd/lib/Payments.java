@@ -46,9 +46,14 @@ public class Payments {
     private static final Logger LOG = LoggerFactory.getLogger(Payments.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    // GOV.UK Pay's sandbox cards that authorise a payment.
+    // The mock cards GOV.UK Pay's documentation lists as successful, including its Mastercard 2-series card as the 15
+    // digit 222100000000000, and the 16 digit 2221000000000009. Those that require 3DS there are treated as successful,
+    // as 3DS is not simulated.
     private static final Set<String> AUTHORISED_CARDS = Set.of(
-        "4444333322221111", "4917610000000000003", "4000056655665556", "371449635398431", "3566002020360505",
+        "4444333322221111", "4917610000000000", "4917610000000000003", "2221000000000009",
+        "36006666333344", "3569990010095841", "5555440012345670", "5355630012345678", "4000620000000007",
+        "370000000000002", "4000008260000000", "4000058260000005", "4000002500000003", "4000002500003155",
+        "4000056655665556", "371449635398431", "3566002020360505",
         "6011000990139424", "36148900647913", "4242424242424242", "5105105105105100", "222100000000000",
         "4000000000000010", "4000160000000004", "4000020000000000", "4988080000000000", "4111111111111111",
         "4293189100000008", "5101180000000007", "4131840000000003", "4000180000000002", "5200828282828210");
@@ -99,7 +104,8 @@ public class Payments {
             this.callBackUrl = body.path("call_back_url").asText();
             var total = BigDecimal.ZERO;
             for (var fee : body.path("fees")) {
-                total = total.add(fee.path("calculated_amount").decimalValue());
+                var feeAmount = decimal(fee.path("calculated_amount"));
+                total = total.add(feeAmount == null ? BigDecimal.ZERO : feeAmount);
             }
             this.amount = total;
         }
@@ -116,11 +122,13 @@ public class Payments {
         final ServiceRequest serviceRequest;
         final BigDecimal amount;
         final String returnUrl;
+        final String language;
         final Instant created = Instant.now();
         String status = INITIATED;
         boolean authorised;
 
-        CardPayment(ServiceRequest serviceRequest, BigDecimal amount, String returnUrl) {
+        CardPayment(ServiceRequest serviceRequest, BigDecimal amount, String returnUrl, String language) {
+            this.language = language;
             this.serviceRequest = serviceRequest;
             this.amount = amount;
             this.returnUrl = returnUrl;
@@ -139,11 +147,12 @@ public class Payments {
         }
 
         /**
-         * Where GOV.UK Pay sends the user back to, which is the service's return URL with the payment's internal
-         * reference, as the service reads the payment's status by it.
+         * Where GOV.UK Pay sends the user back to, as ccpay builds it: the service's return URL, the payment's internal
+         * reference, /confirmation and the language, cy or en. The service reads the payment's status by the reference.
+         * ccpay also adds a hash for return URLs containing "paymentoutcome", which is not simulated.
          */
         public String returnTo() {
-            return returnUrl + "/" + internalReference + "/confirmation";
+            return returnUrl + "/" + internalReference + "/confirmation?language=" + language;
         }
     }
 
@@ -188,22 +197,28 @@ public class Payments {
      * POST /service-request/{ref}/card-payments. The amount must be the service request's, as ccpay requires.
      */
     public synchronized CardPayment createCardPayment(String serviceRequestReference, JsonNode body) {
-        var serviceRequest = serviceRequest(serviceRequestReference);
-        var amount = amount(body);
+        final var serviceRequest = serviceRequest(serviceRequestReference);
+        final var amount = amount(body);
         var returnUrl = body.path("return-url").asText("");
         if (returnUrl.isBlank()) {
             throw new Rejection(422, "return-url can't be Blank");
         }
+        if (!isHttpUrl(returnUrl)) {
+            throw new Rejection(422, "return-url is not a valid HTTP URL");
+        }
+        var requested = body.path("language").asText("");
+        if (requested.isBlank()) {
+            throw new Rejection(422, "language can't be Blank");
+        }
+        final var language = "cy".equalsIgnoreCase(requested) ? "cy" : "en";
         if (amount.compareTo(serviceRequest.amount) != 0) {
             throw new Rejection(417, "The amount should be equal to serviceRequest balance");
         }
         if (serviceRequest.paid) {
             throw new Rejection(412, "The serviceRequest has already been paid");
         }
-        cardPayments.values().stream()
-            .filter(p -> p.serviceRequest == serviceRequest && INITIATED.equals(p.status))
-            .forEach(p -> p.status = FAILED);
-        var payment = new CardPayment(serviceRequest, amount, returnUrl);
+        failUnfinishedCardPayments(serviceRequest);
+        var payment = new CardPayment(serviceRequest, amount, returnUrl, language);
         cardPayments.put(payment.internalReference, payment);
         return payment;
     }
@@ -266,6 +281,10 @@ public class Payments {
             if (!payment.authorised || !INITIATED.equals(payment.status)) {
                 return payment;
             }
+            if (payment.serviceRequest.paid) {
+                payment.status = FAILED;
+                return payment;
+            }
             payment.status = SUCCESS;
             payment.serviceRequest.paid = true;
         }
@@ -286,8 +305,8 @@ public class Payments {
      * callback follows once the caller has the response.
      */
     public synchronized PbaPayment createPbaPayment(String serviceRequestReference, JsonNode body) {
-        var serviceRequest = serviceRequest(serviceRequestReference);
-        var amount = amount(body);
+        final var serviceRequest = serviceRequest(serviceRequestReference);
+        final var amount = amount(body);
         for (var field : List.of("account_number", "customer_reference", "idempotency_key", "organisation_name")) {
             if (body.path(field).asText("").isBlank()) {
                 throw new Rejection(422, field + " can't be Blank");
@@ -299,6 +318,7 @@ public class Payments {
         if (amount.compareTo(serviceRequest.amount) != 0) {
             throw new Rejection(417, "The amount should be equal to serviceRequest balance");
         }
+        failUnfinishedCardPayments(serviceRequest);
         serviceRequest.paid = true;
         var paymentReference = paymentReference();
         var accountNumber = body.path("account_number").asText();
@@ -355,6 +375,12 @@ public class Payments {
         }
     }
 
+    private void failUnfinishedCardPayments(ServiceRequest serviceRequest) {
+        cardPayments.values().stream()
+            .filter(p -> p.serviceRequest == serviceRequest && INITIATED.equals(p.status))
+            .forEach(p -> p.status = FAILED);
+    }
+
     private ServiceRequest serviceRequest(String reference) {
         var serviceRequest = serviceRequests.get(reference);
         if (serviceRequest == null) {
@@ -364,11 +390,38 @@ public class Payments {
     }
 
     private static BigDecimal amount(JsonNode body) {
-        var amount = body.path("amount");
-        if (!amount.isNumber() || amount.decimalValue().compareTo(new BigDecimal("0.01")) < 0) {
+        var amount = decimal(body.path("amount"));
+        if (amount == null || amount.compareTo(new BigDecimal("0.01")) < 0) {
             throw new Rejection(422, "amount can't be Blank");
         }
-        return amount.decimalValue();
+        return amount;
+    }
+
+    /**
+     * A JSON number, or a string holding one, which ccpay's BigDecimal binding also accepts. Null when it is neither.
+     */
+    private static BigDecimal decimal(JsonNode node) {
+        if (node.isNumber()) {
+            return node.decimalValue();
+        }
+        if (node.isTextual()) {
+            try {
+                return new BigDecimal(node.asText().trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isHttpUrl(String url) {
+        try {
+            var uri = URI.create(url);
+            return uri.getHost() != null && ("http".equalsIgnoreCase(uri.getScheme())
+                || "https".equalsIgnoreCase(uri.getScheme()));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static String s2sToken() {

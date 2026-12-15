@@ -764,7 +764,7 @@ with the vendored govuk-frontend stylesheet and no fonts or crest. These cards a
 
 Declined, a technical problem and cancelling (the "Cancel payment" link) leave the payment `Failed` and take the user
 back to the service with no callback. Confirming makes it `Success`. Every route back to the service is
-`<return-url>/<internalReference>/confirmation`, where `return-url` is the one the service gave when starting the card
+`<return-url>/<internalReference>/confirmation?language=en` (`cy` for Welsh), as ccpay builds it, where `return-url` is the one the service gave when starting the card
 payment, and the service reads the payment's status by that internal reference. Everything the user types or the
 service sent that a page echoes is HTML-escaped.
 
