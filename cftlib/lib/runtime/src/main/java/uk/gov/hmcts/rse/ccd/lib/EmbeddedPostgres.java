@@ -137,7 +137,9 @@ public class EmbeddedPostgres implements ManagedDependency {
                 .setLocaleConfig("lc-ctype", "C")
                 .setDataDirectory(dataDirectory.toFile())
                 .setCleanDataDirectory(false)
-                .setRegisterShutdownHook(!leaveRunning)
+                // Its own hook would stop the server while the applications are still closing; the provider stops
+                // it once they have.
+                .setRegisterShutdownHook(false)
                 .setPGStartupWait(STARTUP_WAIT)
                 .setPgBinaryResolver(PostgresBinaries.INSTANCE)
                 .setOverrideWorkingDirectory(PostgresBinaries.extractionDirectory().toFile())

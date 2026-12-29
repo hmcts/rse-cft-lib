@@ -1,8 +1,12 @@
 package uk.gov.hmcts.rse.ccd.lib;
 
+import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import lombok.SneakyThrows;
@@ -165,6 +169,44 @@ public class ControlPlane {
 
     private static volatile Runnable shutdownTask = () -> {
     };
+
+    private static final Set<Object> CLOSING_APPS = new HashSet<>();
+
+    /**
+     * Keeps the dependencies up as the JVM exits until the returned action runs, which an application's own shutdown
+     * hook does once it has closed. The JVM runs its shutdown hooks all at once, and an application still closing when
+     * its database stops waits out its connection pool's timeout.
+     */
+    public static Runnable holdDependenciesUntilClosed() {
+        var token = new Object();
+        synchronized (CLOSING_APPS) {
+            CLOSING_APPS.add(token);
+        }
+        return () -> {
+            synchronized (CLOSING_APPS) {
+                CLOSING_APPS.remove(token);
+                CLOSING_APPS.notifyAll();
+            }
+        };
+    }
+
+    /**
+     * Waits for every application holding the dependencies to close, for at most the given time, since one whose
+     * shutdown hook never runs would otherwise keep the JVM from exiting. Returns whether they all closed.
+     */
+    public static boolean awaitAppsClosed(Duration timeout) throws InterruptedException {
+        var deadline = System.nanoTime() + timeout.toNanos();
+        synchronized (CLOSING_APPS) {
+            while (!CLOSING_APPS.isEmpty()) {
+                var remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    return false;
+                }
+                TimeUnit.NANOSECONDS.timedWait(CLOSING_APPS, remaining);
+            }
+            return true;
+        }
+    }
 
     /**
      * Registers work to run before the JVM is halted, for dependencies cftlib started outside it:
