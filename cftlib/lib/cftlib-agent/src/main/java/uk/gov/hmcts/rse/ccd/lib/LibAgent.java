@@ -8,6 +8,7 @@ import org.aspectj.lang.annotation.Before;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
@@ -31,6 +32,9 @@ public class LibAgent {
     @Value("${rse.lib.dump_definitions:false}")
     private boolean dumpDefinitions;
 
+    @Value("${spring.main.register-shutdown-hook:true}")
+    private boolean registerShutdownHook;
+
     // We use a provider for lazy loading to avoid circular bean dependencies
     // since we also have an aspect that blocks database use.
     @Autowired
@@ -53,6 +57,8 @@ public class LibAgent {
     @SneakyThrows
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {
+        // Before reporting ready, since tests start once every application has, and may finish at any time after.
+        holdDependenciesUntilClosed();
         // If this application defines any cftlib configs then execute them once fully booted up.
         ControlPlane.appReady(serviceName);
         List<CFTLibConfigurer> configurers = configurerProvider.orderedStream().toList();
@@ -67,6 +73,23 @@ public class LibAgent {
             ControlPlane.getApi().dumpDefinitionSnapshots();
             // This is a one off build-time operation to capture static definition snapshots.
             ControlPlane.shutdown(0);
+        }
+    }
+
+    /**
+     * Spring runs its shutdown handlers once it has closed the application, and only from a shutdown hook it has
+     * registered, which an application can turn off.
+     */
+    private void holdDependenciesUntilClosed() {
+        if (!registerShutdownHook) {
+            return;
+        }
+        var release = ControlPlane.holdDependenciesUntilClosed();
+        try {
+            SpringApplication.getShutdownHandlers().add(release);
+        } catch (IllegalStateException | LinkageError e) {
+            // Already shutting down, or a Spring Boot older than 2.5.1, which has no shutdown handlers.
+            release.run();
         }
     }
 

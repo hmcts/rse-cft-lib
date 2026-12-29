@@ -13,6 +13,9 @@ import org.awaitility.Awaitility;
  */
 public class DependencyBoot {
 
+    /** Longer than the applications take to close, since this only runs out for one whose shutdown hook never runs. */
+    static final Duration APPS_CLOSE_WAIT = Duration.ofSeconds(60);
+
     private final Readiness readiness = new Readiness();
     // Counted down once the provider has started the dependencies, so a probe can't reach a container it replaces.
     private final CountDownLatch started = new CountDownLatch(1);
@@ -23,7 +26,7 @@ public class DependencyBoot {
             // Halting runs no shutdown hooks, and failing fast on an unhandled error is the
             // ordinary way a boot ends, so teardown is registered with the control plane too.
             ControlPlane.setShutdownTask(provider::stop);
-            Runtime.getRuntime().addShutdownHook(new Thread(provider::stop, "cftlib-stop-dependencies"));
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> stopAfterApps(provider), "cftlib-stop-dependencies"));
 
             // Before monitoring starts: a clean boot stops the database from the last boot and
             // deletes its data directory, and a probe that reached the old server in between
@@ -61,6 +64,18 @@ public class DependencyBoot {
             // as a database or search error whatever it actually was.
             ControlPlane.failFast.uncaughtException(Thread.currentThread(), e);
         }
+    }
+
+    static void stopAfterApps(DependencyProvider provider) {
+        try {
+            if (!ControlPlane.awaitAppsClosed(APPS_CLOSE_WAIT)) {
+                System.out.println("**** Cftlib is stopping its dependencies before every application has closed, "
+                    + "having waited " + APPS_CLOSE_WAIT.toSeconds() + " seconds for them");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        provider.stop();
     }
 
     private DependencyProvider provider() {
